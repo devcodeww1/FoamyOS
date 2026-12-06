@@ -1,0 +1,23 @@
+#!/bin/bash
+# Configure FoamyOS compressed RAM swap (zram).
+#
+# IMPORTANT: systemd-zram-generator is a systemd *generator*, not a service.
+# At early boot it runs from /usr/lib/systemd/system-generators/zram-generator,
+# reads /etc/systemd/zram-generator.conf and creates
+# systemd-zram-setup@zram0.service automatically. There is no
+# systemd-zram-generator.service to enable, and the package already loads the
+# zram module via /usr/lib/modules-load.d/20-zram-generator.conf.
+#
+# The actual device settings (size, zstd, swap priority) are written by
+# 9515-performance.hook.chroot. This hook only checks that the generator is
+# present, so a missing package is visible at build time instead of silently
+# leaving the live system without swap.
+
+set -e
+
+GENERATOR=/usr/lib/systemd/system-generators/zram-generator
+if [ ! -x "$GENERATOR" ]; then
+    echo "9514-zram: warning: $GENERATOR missing; compressed swap will be disabled" >&2
+fi
+
+exit 0

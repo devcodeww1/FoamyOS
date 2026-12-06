@@ -1,0 +1,179 @@
+# FoamyOS Package List (Debian 13 / trixie)
+# Lean GNOME live desktop, version 26.3 "Owl", legacy BIOS boot, target < 2GB ISO.
+#
+# This is an explicit package list on purpose. The tasksel "gnome" metapackage
+# pulls in LibreOffice, Evolution, Shotwell and dozens of other apps that
+# clutter the app grid. Only the desktop shell and the small utilities that
+# belong in a live desktop are listed here. Recommends are disabled in
+# auto/config and config/common so packages cannot quietly re-add the bloat.
+
+# Display server / session
+xorg
+xserver-xorg-video-all
+xserver-xorg-input-all
+xwayland
+desktop-base
+libglib2.0-bin
+# Regenerates the vendored icon theme cache after recoloring
+gtk-update-icon-cache
+# Build-time helper for recoloring the GNOME shell gresource in the chroot
+libglib2.0-dev-bin
+python3
+locales
+gdm3
+gnome-shell
+gnome-session
+gnome-settings-daemon
+gnome-shell-extension-appindicator
+gnome-keyring
+gnome-menus
+gnome-backgrounds
+xdg-desktop-portal-gnome
+xdg-desktop-portal-gtk
+xdg-user-dirs
+xdg-user-dirs-gtk
+xdg-utils
+zenity
+
+# Minimal set of desktop applications
+gnome-terminal
+nautilus
+gnome-text-editor
+file-roller
+papers
+loupe
+gnome-calculator
+firefox-esr
+
+# GNOME Settings (About uses the FoamyOS logo; Network/Ethernet uses NM)
+gnome-control-center
+
+# Networking (NetworkManager is required for the Settings network panel)
+network-manager
+nm-connection-editor
+wpasupplicant
+bluez
+
+# Wi-Fi tools, regulatory database and (re)enable helpers
+rfkill
+iw
+wireless-tools
+wireless-regdb
+pciutils
+
+# Boot & live (Debian live-boot, not Ubuntu casper)
+live-boot
+live-config
+live-config-systemd
+plymouth
+plymouth-themes
+syslinux-utils
+user-setup
+sudo
+rsync
+
+# Legacy-BIOS bootloader for the installed system (the live ISO uses syslinux)
+grub-common
+grub2-common
+grub-pc-bin
+os-prober
+
+# Installer and first-login tour (GTK4 + PyGObject)
+python3-gi
+gir1.2-gtk-4.0
+gir1.2-adw-1
+python3-cairo
+alsa-utils
+
+# Kernel / hardware / firmware (important for real hardware)
+linux-image-amd64
+firmware-linux
+firmware-iwlwifi
+firmware-realtek
+firmware-atheros
+firmware-mediatek
+firmware-brcm80211
+intel-microcode
+amd64-microcode
+mesa-utils
+vainfo
+# zstd is needed so the initramfs can be built with COMPRESS=zstd
+zstd
+# Spread interrupts across cores for smoother desktop responsiveness
+irqbalance
+
+# APT helpers (local FoamyOS repo index generation)
+apt-utils
+
+# Filesystems / storage / USB
+udisks2
+gvfs-backends
+gvfs-fuse
+ntfs-3g
+exfatprogs
+dosfstools
+e2fsprogs
+parted
+
+# Shell & CLI - Essential tools
+fish
+vim
+nano
+htop
+tree
+jq
+openssh-client
+tmux
+screen
+less
+man-db
+bash-completion
+net-tools
+iproute2
+tar
+gzip
+bzip2
+xz-utils
+p7zip-full
+unrar
+ncdu
+duf
+du-dust
+procs
+fd-find
+ripgrep
+bat
+zoxide
+fzf
+direnv
+git
+gh
+lazygit
+btop
+neovim
+ca-certificates
+curl
+wget
+
+# Themes / icons / fonts
+adwaita-icon-theme
+gnome-themes-extra
+systemd-zram-generator
+# Cantarell is the GNOME UI font; DejaVu supplies fallback glyphs including the
+# braille characters used by the first-boot tour spinner. The emoji font keeps
+# the desktop and browser from showing tofu for emoji.
+fonts-cantarell
+fonts-dejavu-core
+fonts-liberation
+fonts-noto-color-emoji
+coreutils
+
+# Audio / codecs
+pipewire
+pipewire-pulse
+wireplumber
+gstreamer1.0-plugins-base
+gstreamer1.0-plugins-good
+gstreamer1.0-plugins-bad
+gstreamer1.0-plugins-ugly
+gstreamer1.0-libav

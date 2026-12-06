@@ -1,0 +1,295 @@
+#!/bin/bash
+# Apply the FoamyOS visual identity: wallpaper, GNOME shell theme, GDM,
+# os-release, dconf defaults, Plymouth initramfs, and desktop identity.
+
+set -e
+
+WALLPAPER=/usr/share/backgrounds/foamyos/foam-03.jpg
+LOGIN_WALLPAPER=/usr/share/backgrounds/foamyos/foamyos-login.jpg
+LOGO=/usr/share/foamyos/branding/foamyos-logo.png
+
+mkdir -p /usr/share/backgrounds/foamyos /usr/share/foamyos/branding
+
+# The login art is generated with the wordmark; the desktop uses the dark
+# default photo from the wallpaper catalogue.
+if [ -f /usr/share/foamyos/branding/foamyos-login.jpg ]; then
+    cp -f /usr/share/foamyos/branding/foamyos-login.jpg "$LOGIN_WALLPAPER"
+fi
+chmod 644 "$WALLPAPER" "$LOGIN_WALLPAPER" "$LOGO" 2>/dev/null || true
+
+# ---------------------------------------------------------------------------
+# GNOME Shell: recolor Debian's own shell gresource so the styling matches the
+# installed GNOME version. Fall back to the vendored flat gresource if the
+# recolor helper is unavailable or fails.
+# ---------------------------------------------------------------------------
+SHELL_GRESOURCE=/usr/share/gnome-shell/gnome-shell-theme.gresource
+SHELL_VENDORED=/usr/share/foamyos/branding/gnome-shell-theme.gresource
+if [ -f "$SHELL_GRESOURCE" ]; then
+    # Keep the untouched stock theme so a failed recolor can fall back to a
+    # gresource that is guaranteed to match the installed GNOME version.
+    _shell_stock=$(mktemp)
+    cp -f "$SHELL_GRESOURCE" "$_shell_stock"
+    _shell_tmp=$(mktemp -d)
+    if command -v gresource >/dev/null 2>&1 && \
+       command -v glib-compile-resources >/dev/null 2>&1 && \
+       [ -x /usr/local/bin/foamyos-shell-theme.py ] && \
+       /usr/local/bin/foamyos-shell-theme.py "$SHELL_GRESOURCE" "$_shell_tmp" >/dev/null 2>&1; then
+        cp -f "$_shell_tmp/gnome-shell-theme.gresource" "$SHELL_GRESOURCE"
+        for _css in gnome-shell.css gnome-shell-dark.css; do
+            if [ -f "$_shell_tmp/$_css" ]; then
+                mkdir -p /usr/share/gnome-shell/theme/Yaru
+                cp -f "$_shell_tmp/$_css" "/usr/share/gnome-shell/theme/Yaru/$_css"
+            fi
+        done
+    else
+        echo "W: could not recolor the stock GNOME shell theme; keeping stock theme"
+        cp -f "$_shell_stock" "$SHELL_GRESOURCE"
+        # Only use the vendored gresource as a last resort when the stock one
+        # is missing entirely.
+        [ -f "$SHELL_GRESOURCE" ] || { [ -f "$SHELL_VENDORED" ] && cp -f "$SHELL_VENDORED" "$SHELL_GRESOURCE"; }
+    fi
+    rm -rf "$_shell_tmp" "$_shell_stock"
+elif [ -f "$SHELL_VENDORED" ]; then
+    cp -f "$SHELL_VENDORED" "$SHELL_GRESOURCE"
+fi
+
+
+# ---------------------------------------------------------------------------
+# dconf defaults for all users and GDM
+# ---------------------------------------------------------------------------
+mkdir -p /etc/dconf/profile /etc/dconf/db/local.d /etc/dconf/db/gdm.d
+
+cat > /etc/dconf/profile/user << 'EOF'
+user-db:user
+system-db:local
+EOF
+
+cat > /etc/dconf/db/local.d/00-foamyos << EOF
+[org/gnome/desktop/background]
+picture-uri='file://$WALLPAPER'
+picture-uri-dark='file://$WALLPAPER'
+picture-options='zoom'
+primary-color='#070709'
+secondary-color='#131316'
+
+[org/gnome/desktop/screensaver]
+picture-uri='file://$WALLPAPER'
+picture-options='zoom'
+primary-color='#070709'
+secondary-color='#131316'
+
+[org/gnome/desktop/interface]
+gtk-theme='catppuccin-mocha-blue-standard+default'
+icon-theme='Catppuccin-SE'
+cursor-theme='catppuccin-mocha-dark-cursors'
+color-scheme='prefer-dark'
+accent-color='slate'
+font-name='Noto Sans 11'
+monospace-font-name='JetBrainsMono Nerd Font Mono 11'
+document-font-name='Noto Sans 11'
+font-antialiasing='rgba'
+font-hinting='slight'
+font-rgba-order='rgb'
+cursor-size=24
+enable-hot-corners=false
+enable-animations=true
+
+# Skip launching external search providers (slower first search).
+[org/gnome/desktop/search-providers]
+disable-external=true
+
+# Keep the shell responsive on low-RAM machines.
+[org/gnome/mutter]
+check-alive-timeout=5000
+
+[org/gnome/desktop/wm/preferences]
+button-layout='close,minimize,maximize:'
+titlebar-font='Noto Sans Bold 11'
+
+[org/gnome/shell]
+favorite-apps=['org.gnome.Nautilus.desktop', 'org.gnome.Terminal.desktop', 'org.gnome.Settings.desktop', 'foamyos-tour.desktop', 'foamyos-install.desktop']
+
+# GNOME Terminal: muted warm palette and the Nerd Font, so both the UI and the
+# lsd icons in Pictures/Music/Downloads render correctly.
+[org/gnome/terminal/legacy/profiles:/:b1dcc9dd-5262-4d8d-a863-c897e6d979b9]
+visible-name='FoamyOS'
+font='JetBrainsMono Nerd Font Mono 11'
+use-system-font=false
+use-theme-colors=false
+foreground-color='#ece6da'
+background-color='#0b0b0d'
+bold-color='#e6d6c4'
+bold-color-same-as-fg=false
+cursor-colors-set=true
+cursor-background-color='#c59a6b'
+cursor-foreground-color='#0b0b0d'
+palette=['#131316', '#b56b63', '#8d9d7a', '#c9b47a', '#a7b0ac', '#c7a49a', '#7f9a90', '#d2ccc0', '#2a2a31', '#c98078', '#a3b48c', '#d6c188', '#b7c0bb', '#d4b0a5', '#93ada2', '#ece6da']
+
+[org/gnome/terminal/legacy/profiles:/]
+default='b1dcc9dd-5262-4d8d-a863-c897e6d979b9'
+list=['b1dcc9dd-5262-4d8d-a863-c897e6d979b9']
+
+[org/gnome/login-screen]
+logo='$LOGO'
+banner-message-enable=true
+banner-message-text='Welcome to FoamyOS 26.3 "Owl"'
+disable-user-list=false
+EOF
+
+cat > /etc/dconf/profile/gdm << 'EOF'
+user-db:user
+system-db:gdm
+file-db:/usr/share/gdm/greeter-dconf-defaults
+EOF
+
+cat > /etc/dconf/db/gdm.d/00-foamyos << EOF
+[org/gnome/desktop/interface]
+gtk-theme='catppuccin-mocha-blue-standard+default'
+icon-theme='Catppuccin-SE'
+cursor-theme='catppuccin-mocha-dark-cursors'
+color-scheme='prefer-dark'
+accent-color='slate'
+font-name='Noto Sans 11'
+font-antialiasing='rgba'
+font-hinting='slight'
+font-rgba-order='rgb'
+cursor-size=24
+
+[org/gnome/desktop/background]
+picture-uri='file://$LOGIN_WALLPAPER'
+picture-uri-dark='file://$LOGIN_WALLPAPER'
+picture-options='zoom'
+primary-color='#070709'
+secondary-color='#131316'
+
+[org/gnome/login-screen]
+logo='$LOGO'
+banner-message-enable=true
+banner-message-text='Welcome to FoamyOS 26.3 "Owl"'
+disable-user-list=false
+EOF
+
+cat > /etc/gdm3/greeter.dconf-defaults << EOF
+[org/gnome/desktop/interface]
+gtk-theme='catppuccin-mocha-blue-standard+default'
+icon-theme='Catppuccin-SE'
+cursor-theme='catppuccin-mocha-dark-cursors'
+color-scheme='prefer-dark'
+accent-color='slate'
+font-name='Noto Sans 11'
+font-antialiasing='rgba'
+font-hinting='slight'
+font-rgba-order='rgb'
+cursor-size=24
+
+[org/gnome/desktop/background]
+picture-uri='file://$LOGIN_WALLPAPER'
+picture-uri-dark='file://$LOGIN_WALLPAPER'
+picture-options='zoom'
+primary-color='#070709'
+secondary-color='#131316'
+
+[org/gnome/login-screen]
+logo='$LOGO'
+banner-message-enable=true
+banner-message-text='Welcome to FoamyOS 26.3 "Owl"'
+EOF
+
+dconf update || true
+
+# ---------------------------------------------------------------------------
+# OS identity (Debian-based FoamyOS)
+# ---------------------------------------------------------------------------
+cat > /etc/os-release << 'EOF'
+PRETTY_NAME="FoamyOS 26.3 "Owl""
+NAME="FoamyOS"
+VERSION_ID="26.3"
+VERSION="26.3 "Owl""
+VERSION_CODENAME=owl
+ID=debian
+ID_LIKE=debian
+HOME_URL="https://foamyos.org/"
+SUPPORT_URL="https://foamyos.org/support"
+BUG_REPORT_URL="https://foamyos.org/bugs"
+PRIVACY_POLICY_URL="https://foamyos.org/privacy"
+WIKI_URL="https://github.com/devcodeww1/FoamyOS/wiki"
+DEBIAN_CODENAME=trixie
+LOGO=foamyos
+EOF
+cat /etc/os-release > /usr/lib/os-release
+
+cat > /etc/lsb-release << 'EOF'
+DISTRIB_ID=Debian
+DISTRIB_RELEASE=13
+DISTRIB_CODENAME=trixie
+DISTRIB_DESCRIPTION="FoamyOS 26.3 "Owl""
+EOF
+
+printf 'FoamyOS 26.3 "Owl" \\n \\l\n' > /etc/issue
+printf 'FoamyOS 26.3 "Owl"\n' > /etc/issue.net
+echo 'foamyos' > /etc/hostname
+
+# ---------------------------------------------------------------------------
+# GDM config
+# ---------------------------------------------------------------------------
+mkdir -p /etc/gdm3
+cat > /etc/gdm3/custom.conf << 'EOF'
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=foamy
+WaylandEnable=true
+# No first-boot setup wizard: the live session goes straight to the desktop.
+InitialSetupEnable=false
+
+[security]
+DisableRemoteGreeter=true
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+Enable=false
+EOF
+
+# ---------------------------------------------------------------------------
+# Plymouth initramfs
+# ---------------------------------------------------------------------------
+THEME=/usr/share/plymouth/themes/foamyos/foamyos.plymouth
+if [ -f "$THEME" ]; then
+    update-alternatives --install \
+        /usr/share/plymouth/themes/default.plymouth default.plymouth \
+        "$THEME" 200 || true
+    update-alternatives --set default.plymouth "$THEME" || true
+fi
+
+# Rebuild initramfs once at the end so plymouth + branding are baked in.
+update-initramfs -u -k all || update-initramfs -u || true
+
+# ---------------------------------------------------------------------------
+# App icon + launcher
+# ---------------------------------------------------------------------------
+mkdir -p /usr/share/applications
+cat > /usr/share/applications/foamyos-about.desktop << 'EOF'
+[Desktop Entry]
+Type=Application
+Name=About FoamyOS
+GenericName=System Information
+Comment=About FoamyOS 26.3 "Owl"
+Exec=/usr/local/bin/foamyos-about
+Icon=foamyos
+StartupWMClass=gnome-control-center
+Terminal=true
+Categories=System;Settings;
+StartupNotify=true
+EOF
+chmod 644 /usr/share/applications/foamyos-about.desktop
+
+# Font cache (vendored Nerd Font for terminal icons)
+fc-cache -f /usr/share/fonts/truetype/foamyos-nerd >/dev/null 2>&1 || true
+fc-cache -f >/dev/null 2>&1 || true
+
+update-icon-caches /usr/share/icons/hicolor >/dev/null 2>&1 || true
+glib-compile-schemas /usr/share/glib-2.0/schemas || true
+
+exit 0

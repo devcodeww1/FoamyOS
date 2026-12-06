@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Install FoamyOS
+GenericName=Install the operating system
+Comment=Install FoamyOS on this computer
+Exec=gnome-terminal --window --title="Install FoamyOS" -- /usr/local/bin/foamyos-installer
+Icon=foamyos
+Terminal=false
+Categories=System;
+Keywords=install;setup;foamyos;
+StartupNotify=true

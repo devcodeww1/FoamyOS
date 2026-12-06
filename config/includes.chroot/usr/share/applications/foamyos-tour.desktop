@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Take the FoamyOS Tour
+Comment=A short guided tour of the FoamyOS desktop
+Exec=/usr/local/bin/foamyos-tour --force
+Icon=foamyos
+Terminal=false
+Categories=System;Documentation;
+Keywords=tour;welcome;guide;help;foamyos;
+StartupNotify=true

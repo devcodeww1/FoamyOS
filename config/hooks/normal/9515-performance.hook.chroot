@@ -1,0 +1,257 @@
+#!/bin/bash
+# FoamyOS performance tuning
+#
+# Applies kernel, memory, I/O, network, systemd and GNOME tweaks that make the
+# live desktop boot faster and stay responsive on low-RAM machines. Everything
+# here is either a static config drop-in or a best-effort oneshot service, so a
+# missing kernel feature or unit never fails the build.
+#
+# No packages are installed here; this only tunes what the package list already
+# provides (systemd, NetworkManager, zram-generator, GNOME).
+
+set -e
+
+export DEBIAN_FRONTEND=noninteractive
+
+# ---------------------------------------------------------------------------
+# 1. Virtual memory / kernel / network sysctl tuning
+# ---------------------------------------------------------------------------
+mkdir -p /etc/sysctl.d
+cat > /etc/sysctl.d/99-foamyos-performance.conf << 'EOF'
+# FoamyOS performance defaults (applied at boot by systemd-sysctl).
+
+# --- zram-backed swap -------------------------------------------------------
+# zram is compressed RAM, so swapping is cheap and we want the kernel to use it
+# before dropping page cache. page-cluster=0 is the recommended zram setting.
+vm.swappiness = 100
+vm.page-cluster = 0
+vm.vfs_cache_pressure = 50
+
+# --- writeback --------------------------------------------------------------
+# Batch dirty pages so USB sticks and eMMC see fewer, larger writes.
+vm.dirty_background_ratio = 5
+vm.dirty_ratio = 15
+vm.dirty_expire_centisecs = 3000
+vm.dirty_writeback_centisecs = 1500
+
+# --- kernel -----------------------------------------------------------------
+# Turn off the hardware watchdog poller; `nowatchdog` is also on the cmdline.
+kernel.nmi_watchdog = 0
+kernel.printk = 3 3 3 3
+
+# --- filesystem / inotify ---------------------------------------------------
+fs.inotify.max_user_watches = 524288
+fs.inotify.max_user_instances = 1024
+fs.file-max = 2097152
+
+# --- network throughput / latency ------------------------------------------
+net.core.rmem_max = 16777216
+net.core.wmem_max = 16777216
+net.core.rmem_default = 1048576
+net.core.wmem_default = 1048576
+net.core.optmem_max = 1048576
+net.core.somaxconn = 4096
+net.ipv4.tcp_rmem = 4096 1048576 16777216
+net.ipv4.tcp_wmem = 4096 1048576 16777216
+net.ipv4.tcp_fastopen = 3
+net.ipv4.tcp_slow_start_after_idle = 0
+net.ipv4.tcp_mtu_probing = 1
+net.ipv4.tcp_congestion_control = bbr
+net.core.default_qdisc = fq
+EOF
+
+# Load the BBR congestion-control module before sysctl runs.
+mkdir -p /etc/modules-load.d
+printf 'tcp_bbr\n' > /etc/modules-load.d/foamyos-network.conf
+# Load BFQ so the rotational-disk scheduler rule below can actually select it;
+# mq-deadline remains the fallback if the module is unavailable.
+printf 'bfq\n' > /etc/modules-load.d/foamyos-io.conf
+
+# ---------------------------------------------------------------------------
+# 2. zram: compressed RAM swap, zstd-compressed, half of RAM (capped)
+# ---------------------------------------------------------------------------
+mkdir -p /etc/systemd
+cat > /etc/systemd/zram-generator.conf << 'EOF'
+# FoamyOS: create a zstd-compressed zram swap device at boot.
+# Half of RAM is a good default for a live desktop; the generator caps the
+# device so a 64 GB workstation does not waste memory.
+[zram0]
+zram-size = min(ram / 2, 8192)
+compression-algorithm = zstd
+swap-priority = 100
+fs-type = swap
+EOF
+
+# ---------------------------------------------------------------------------
+# 3. systemd: tighter timeouts, less waiting, quieter journal
+# ---------------------------------------------------------------------------
+mkdir -p /etc/systemd/system.conf.d /etc/systemd/journald.conf.d
+cat > /etc/systemd/system.conf.d/99-foamyos.conf << 'EOF'
+[Manager]
+# Keep boot fast but leave enough time for the live overlay (and any persistent
+# upper directory) to flush cleanly on shutdown. systemd's default is 90s; 45s
+# is a compromise that avoids SIGKILLing a busy shutdown.
+DefaultTimeoutStartSec=30s
+DefaultTimeoutStopSec=45s
+DefaultDeviceTimeoutSec=15s
+# No runtime watchdog (matches nowatchdog on the kernel cmdline).
+RuntimeWatchdogSec=0
+RebootWatchdogSec=0
+EOF
+
+cat > /etc/systemd/journald.conf.d/99-foamyos.conf << 'EOF'
+[Journal]
+# Keep the journal in RAM only: the live root is an overlay, so persisting logs
+# just burns write cycles and slows down shutdown.
+Storage=volatile
+RuntimeMaxUse=64M
+SystemMaxUse=64M
+ForwardToSyslog=no
+ForwardToConsole=no
+ForwardToWall=no
+Compress=yes
+Seal=no
+EOF
+
+# No core dumps on a live system: they only waste RAM and disk.
+mkdir -p /etc/systemd/coredump.conf.d
+cat > /etc/systemd/coredump.conf.d/99-foamyos.conf << 'EOF'
+[Coredump]
+Storage=none
+ProcessSizeMax=0
+EOF
+
+# ---------------------------------------------------------------------------
+# 4. Mask units that only make sense on a long-running installed system.
+#    Masking is best-effort: absent units are ignored.
+# ---------------------------------------------------------------------------
+MASK_UNITS="
+    apt-daily.service
+    apt-daily.timer
+    apt-daily-upgrade.service
+    apt-daily-upgrade.timer
+    man-db.timer
+    e2scrub_all.timer
+    fstrim.timer
+    motd-news.service
+    motd-news.timer
+    NetworkManager-wait-online.service
+    systemd-networkd-wait-online.service
+    tracker-miner-fs-3.service
+    tracker-miner-rss-3.service
+    tracker-extract-3.service
+    tracker-writeback-3.service
+    tracker-xdg-portal-3.service
+    localsearch-3.service
+    gnome-software.service
+    packagekit.service
+    packagekit-offline-update.service
+    systemd-coredump.socket
+    systemd-coredump.service
+"
+for unit in $MASK_UNITS; do
+    systemctl mask "$unit" >/dev/null 2>&1 || true
+done
+
+# ---------------------------------------------------------------------------
+# 5. I/O scheduler + read-ahead for flash storage.
+#    blk-mq ignores the scheduler name, but `none` + a larger read-ahead still
+#    helps USB sticks and eMMC, and costs nothing on NVMe.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/udev/rules.d
+cat > /etc/udev/rules.d/60-foamyos-io-scheduler.rules << 'EOF'
+# FoamyOS: low-latency I/O for non-rotational media (SSD, NVMe, eMMC, USB).
+ACTION=="add|change", KERNEL=="sd[a-z]|mmcblk[0-9]*|nvme[0-9]*n[0-9]*", ATTR{queue/rotational}=="0", ATTR{queue/scheduler}="none", ATTR{queue/nr_requests}="1024", ATTR{queue/read_ahead_kb}="4096"
+# Rotational disks keep a modest read-ahead.
+ACTION=="add|change", KERNEL=="sd[a-z]", ATTR{queue/rotational}=="1", ATTR{queue/scheduler}="bfq", ATTR{queue/read_ahead_kb}="1024"
+EOF
+
+# ---------------------------------------------------------------------------
+# 6. CPU responsiveness: balance_performance EPP + schedutil governor where
+#    the platform exposes them. Safe no-op on unsupported CPUs.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/systemd/system
+cat > /usr/local/bin/foamyos-cpu-tune << 'EOF'
+#!/bin/sh
+# Best-effort CPU power/performance tuning.
+for policy in /sys/devices/system/cpu/cpufreq/policy*; do
+    [ -d "$policy" ] || continue
+    if [ -w "$policy/energy_performance_preference" ]; then
+        echo balance_performance > "$policy/energy_performance_preference" 2>/dev/null || true
+    fi
+    if [ -w "$policy/scaling_governor" ]; then
+        case "$(cat "$policy/scaling_governor" 2>/dev/null)" in
+            powersave)
+                echo schedutil > "$policy/scaling_governor" 2>/dev/null || true
+                ;;
+        esac
+    fi
+done
+# Prefer compressed RAM for swap and keep the kernel from over-eagerly
+# reclaiming page cache.
+sysctl -q -w vm.swappiness=100 vm.page-cluster=0 >/dev/null 2>&1 || true
+exit 0
+EOF
+chmod 0755 /usr/local/bin/foamyos-cpu-tune
+
+cat > /etc/systemd/system/foamyos-cpu-tune.service << 'EOF'
+[Unit]
+Description=FoamyOS: CPU power/performance tuning
+After=basic.target
+ConditionPathExists=/sys/devices/system/cpu/cpufreq
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/foamyos-cpu-tune
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl enable foamyos-cpu-tune.service >/dev/null 2>&1 || true
+# irqbalance spreads hardware interrupts across cores when installed.
+systemctl enable irqbalance.service >/dev/null 2>&1 || true
+
+# ---------------------------------------------------------------------------
+# 7. APT: faster, quieter, no language/doc downloads on the live system.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/apt/apt.conf.d
+cat > /etc/apt/apt.conf.d/99-foamyos-fast << 'EOF'
+APT::Get::Languages "none";
+APT::Get::List-Cleanup "true";
+Acquire::Languages "none";
+APT::Install-Recommends "false";
+APT::Install-Suggests "false";
+Acquire::http::Pipeline-Depth "10";
+Acquire::http::No-Cache "true";
+Acquire::Retries "5";
+DPkg::Options { "--force-confdef"; "--force-confold"; };
+EOF
+
+# ---------------------------------------------------------------------------
+# 8. Initramfs: zstd compression and no hibernation resume probe.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/initramfs-tools/conf.d
+cat > /etc/initramfs-tools/conf.d/99-foamyos.conf << 'EOF'
+# Faster decompression at boot and skip the swap-resume probe on a live image.
+COMPRESS=zstd
+RESUME=none
+EOF
+
+# ---------------------------------------------------------------------------
+# 9. GRUB defaults for the installed system (the live ISO uses syslinux).
+#    Hide the menu and skip the resume probe for a faster boot.
+# ---------------------------------------------------------------------------
+if [ -f /etc/default/grub ]; then
+    if ! grep -q 'nowatchdog' /etc/default/grub; then
+        sed -i 's/^GRUB_CMDLINE_LINUX_DEFAULT=.*/GRUB_CMDLINE_LINUX_DEFAULT="quiet splash nowatchdog nmi_watchdog=0 noresume loglevel=3"/' /etc/default/grub || true
+    fi
+    sed -i 's/^GRUB_TIMEOUT=.*/GRUB_TIMEOUT=0/' /etc/default/grub || true
+    sed -i 's/^GRUB_TIMEOUT_STYLE=.*/GRUB_TIMEOUT_STYLE=hidden/' /etc/default/grub || true
+    grep -q '^GRUB_DISABLE_OS_PROBER=' /etc/default/grub || \
+        echo 'GRUB_DISABLE_OS_PROBER=true' >> /etc/default/grub
+fi
+
+echo "foamyos performance tuning installed"
+exit 0

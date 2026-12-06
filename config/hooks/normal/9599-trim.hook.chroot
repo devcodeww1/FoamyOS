@@ -1,0 +1,55 @@
+#!/bin/bash
+# Trim non-essential documentation, translations, firmware and package caches
+# so the live root filesystem (and therefore the ISO) stays small.
+
+set -e
+
+export DEBIAN_FRONTEND=noninteractive
+
+# APT metadata and caches
+apt-get clean
+rm -rf /var/lib/apt/lists/* /var/cache/apt/*.bin /var/cache/apt/archives/*.deb
+
+# Documentation and debug symbols (not needed on a live desktop)
+rm -rf /usr/share/doc/* /usr/share/man/* /usr/share/info/* /usr/lib/debug/*
+
+# Keep only English translations; the live session defaults to en_US.
+find /usr/share/locale -mindepth 1 -maxdepth 1 -type d \
+    ! -name 'en' ! -name 'en_*' ! -name 'C' ! -name 'C.UTF-8' \
+    -exec rm -rf {} + 2>/dev/null || true
+
+# Large CJK font blobs (Latin/Greek/Cyrillic and emoji are kept)
+rm -f /usr/share/fonts/opentype/noto/NotoSerifCJK-*.ttc \
+      /usr/share/fonts/opentype/noto/NotoSansCJK-*.ttc
+
+# IBus input-method dictionaries (English typing is unaffected)
+rm -rf /usr/share/ibus/dicts
+
+# Stock Ubuntu wallpapers; FoamyOS wallpaper lives in /usr/share/backgrounds/foamyos
+find /usr/share/backgrounds -mindepth 1 -maxdepth 1 \
+    ! -name 'foamyos' \
+    -exec rm -rf {} + 2>/dev/null || true
+
+# Server/ARM-only and exotic network adapter firmware not useful on amd64 desktop.
+# NOTE: keep Wi-Fi firmware (iwlwifi, realtek, ath*, mediatek, brcm, mrvl) so
+# wireless cards keep working.
+rm -rf /usr/lib/firmware/mellanox \
+       /usr/lib/firmware/qed /usr/lib/firmware/netronome \
+       /usr/lib/firmware/dpaa2 /usr/lib/firmware/cxgb4 \
+       /usr/lib/firmware/bnx2x /usr/lib/firmware/liquidio \
+       /usr/lib/firmware/cavium \
+       /usr/lib/firmware/nvidia /usr/lib/firmware/ivtv \
+       /usr/lib/firmware/myricom /usr/lib/firmware/netxen \
+       /usr/lib/firmware/qlogic
+
+# Duplicate memtest copy in the chroot (live-build already places it in /boot)
+rm -rf /usr/lib/memtest86+ 2>/dev/null || true
+
+# Caches and logs that would otherwise be baked into the squashfs
+rm -rf /var/cache/man/* /var/cache/fontconfig/* /var/cache/debconf/*.dat \
+       /var/log/* /tmp/* /var/tmp/*
+
+# Disable services that only make sense on a persistent mail server.
+systemctl mask exim4.service >/dev/null 2>&1 || true
+
+exit 0

@@ -1,0 +1,76 @@
+<?xml version="1.0"?>
+<!DOCTYPE wallpapers SYSTEM "gnome-wp-list.dtd">
+<wallpapers>
+  <wallpaper deleted="false">
+    <name>Foam 01</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-01.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-01.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 02</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-02.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-02.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 03</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-03.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-03.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 04</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-04.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-04.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 05</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-05.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-05.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 06</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-06.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-06.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 07</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-07.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-07.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+  <wallpaper deleted="false">
+    <name>Foam 08</name>
+    <filename>/usr/share/backgrounds/foamyos/foam-08.jpg</filename>
+    <filename-dark>/usr/share/backgrounds/foamyos/foam-08.jpg</filename-dark>
+    <options>zoom</options>
+    <shade_type>solid</shade_type>
+    <pcolor>#0b0b0f</pcolor>
+    <scolor>#141417</scolor>
+  </wallpaper>
+</wallpapers>

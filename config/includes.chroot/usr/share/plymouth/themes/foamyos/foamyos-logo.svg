@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="985" height="275" viewBox="0 0 985 275">
+  <defs>
+    <linearGradient id="foamy" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#a7b0ac"/>
+      <stop offset="100%" stop-color="#b29a86"/>
+    </linearGradient>
+  </defs>
+  <text xml:space="preserve" font-family="'JetBrainsMono Nerd Font Mono', 'JetBrains Mono', monospace" font-size="22" fill="url(#foamy)"><tspan x="24" y="44.7"> /$$$$$$$$                                           /$$$$$$   /$$$$$$</tspan><tspan x="24" y="65.4">| $$_____/                                          /$$__  $$ /$$__  $$</tspan><tspan x="24" y="86.0">| $$     /$$$$$$   /$$$$$$  /$$$$$$/$$$$  /$$   /$$| $$  \ $$| $$  \__/</tspan><tspan x="24" y="106.7">| $$$$$ /$$__  $$ |____  $$| $$_  $$_  $$| $$  | $$| $$  | $$|  $$$$$$</tspan><tspan x="24" y="127.4">| $$__/| $$  \ $$  /$$$$$$$| $$ \ $$ \ $$| $$  | $$| $$  | $$ \____  $$</tspan><tspan x="24" y="148.1">| $$   | $$  | $$ /$$__  $$| $$ | $$ | $$| $$  | $$| $$  | $$ /$$  \ $$</tspan><tspan x="24" y="168.8">| $$   |  $$$$$$/|  $$$$$$$| $$ | $$ | $$|  $$$$$$$|  $$$$$$/|  $$$$$$/</tspan><tspan x="24" y="189.4">|__/    \______/  \_______/|__/ |__/ |__/ \____  $$ \______/  \______/</tspan><tspan x="24" y="210.1">                                          /$$  | $$</tspan><tspan x="24" y="230.8">                                         |  $$$$$$/</tspan><tspan x="24" y="251.5">                                          \______/</tspan></text>
+</svg>

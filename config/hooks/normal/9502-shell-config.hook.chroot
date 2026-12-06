@@ -1,0 +1,412 @@
+#!/bin/bash
+# Configure Fish shell, Starship prompt, Fastfetch, lsd and btop++.
+# FoamyOS btop++-inspired Catppuccin Mocha theme.
+
+set -e
+
+# ---------------------------------------------------------------------------
+# Fish (system-wide) — mirrors /etc/skel so the live user and new users match.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/fish/conf.d
+cat > /etc/fish/conf.d/foamy.fish << 'FISH'
+# FoamyOS Fish Configuration
+# Catppuccin Mocha / btop++ themed shell with Starship prompt.
+
+set -gx STARSHIP_CONFIG /etc/starship.toml
+set -gx FASTFETCH_CONFIG /etc/fastfetch/config.jsonc
+set -gx EDITOR nvim
+set -gx VISUAL nvim
+set -gx PAGER less
+
+# Aliases (lsd uses the vendored JetBrainsMono Nerd Font Mono for icons)
+alias ls='lsd --icon=always --group-dirs=first'
+alias ll='lsd -l --icon=always --group-dirs=first'
+alias la='lsd -la --icon=always --group-dirs=first'
+alias lt='lsd --tree --icon=always'
+alias cat='batcat --style=auto'
+alias grep='rg --color=auto'
+alias find='fd'
+alias top='btop'
+alias htop='btop'
+alias vim='nvim'
+alias vi='nvim'
+alias ..='cd ..'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias mkdir='mkdir -p'
+alias df='df -h'
+alias du='du -h'
+alias free='free -h'
+alias ps='ps auxf'
+alias ports='ss -tulnp'
+alias myip='curl -s ifconfig.me'
+alias weather='curl -s wttr.in'
+alias update='sudo apt update && sudo apt upgrade -y'
+alias cleanup='sudo apt autoremove -y && sudo apt clean'
+
+# Git aliases
+alias g='git'
+alias gs='git status'
+alias ga='git add'
+alias gc='git commit -m'
+alias gp='git push'
+alias gl='git pull'
+alias gd='git diff'
+alias gb='git branch'
+alias gco='git checkout'
+alias glog='git log --oneline --graph --decorate --all'
+
+function mkcd
+    mkdir -p $argv[1]
+    cd $argv[1]
+end
+
+function extract
+    if test -f $argv[1]
+        switch $argv[1]
+            case '*.tar.bz2' '*.tbz2'
+                tar xjf $argv[1]
+            case '*.tar.gz' '*.tgz'
+                tar xzf $argv[1]
+            case '*.bz2'
+                bunzip2 $argv[1]
+            case '*.rar'
+                unrar x $argv[1]
+            case '*.gz'
+                gunzip $argv[1]
+            case '*.tar'
+                tar xf $argv[1]
+            case '*.zip'
+                unzip $argv[1]
+            case '*.Z'
+                uncompress $argv[1]
+            case '*.7z'
+                7z x $argv[1]
+            case '*'
+                echo "'$argv[1]' cannot be extracted via extract()"
+        end
+    else
+        echo "'$argv[1]' is not a valid file"
+    end
+end
+
+# Starship prompt (only if installed)
+if command -q starship
+    starship init fish | source
+end
+
+# Fastfetch banner on interactive login (only if installed)
+if status is-interactive; and command -q fastfetch
+    fastfetch --config /etc/fastfetch/config.jsonc
+end
+
+# Keep Fish's own greeting quiet; fastfetch is the welcome banner.
+function fish_greeting
+end
+FISH
+
+# ---------------------------------------------------------------------------
+# Starship prompt
+# ---------------------------------------------------------------------------
+cat > /etc/starship.toml << 'STAR'
+# FoamyOS Starship prompt — Catppuccin Mocha / btop++ inspired
+
+format = """
+[╭─](bold #89b4fa)\
+[$username](bold #89b4fa)[@](bold #6c7086)[$hostname](bold #74c7ec)\
+[ in ](#6c7086)[$directory](#cba6f7)\
+$git_branch$git_status$cmd_duration\
+$line_break[╰─](bold #89b4fa)[❯](bold #a6e3a1) """
+
+add_newline = false
+
+[username]
+style_user = "bold #89b4fa"
+style_root = "bold #f38ba8"
+format = "[$user]($style)"
+show_always = true
+disabled = false
+
+[hostname]
+ssh_only = false
+format = "[$hostname]($style)"
+style = "bold #74c7ec"
+disabled = false
+
+[directory]
+style = "bold #cba6f7"
+format = "[$path]($style)"
+truncation_length = 3
+truncation_symbol = "…/"
+truncate_to_repo = false
+home_symbol = "~"
+
+[git_branch]
+symbol = " "
+format = "[ $symbol$branch ]($style)"
+style = "bold #f9e2af"
+
+[git_status]
+format = "[$all_status$ahead_behind ]($style)"
+style = "#fab387"
+conflicted = "⚔"
+ahead = "⇡${count}"
+behind = "⇣${count}"
+diverged = "⇕⇡${ahead_count}⇣${behind_count}"
+untracked = "?"
+stashed = "$"
+modified = "!"
+staged = "+"
+renamed = "»"
+deleted = "✘"
+
+[cmd_duration]
+format = "[ took $duration ]($style)"
+style = "#a6e3a1"
+min_time = 2000
+show_milliseconds = true
+
+[line_break]
+disabled = false
+
+[character]
+success_symbol = "[❯](bold #a6e3a1)"
+error_symbol = "[❯](bold #f38ba8)"
+vicmd_symbol = "[❮](bold #f9e2af)"
+
+[package]
+disabled = true
+STAR
+
+# ---------------------------------------------------------------------------
+# Fastfetch — shows the FoamyOS ASCII logo from /usr/share/foamyos/logo.txt
+# ---------------------------------------------------------------------------
+mkdir -p /etc/fastfetch
+cat > /etc/fastfetch/config.jsonc << 'JSON'
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+    "logo": {
+        "type": "file",
+        "source": "/usr/share/foamyos/logo.txt",
+        "padding": {
+            "top": 1,
+            "left": 2,
+            "right": 6
+        },
+        "color": {
+            "1": "blue"
+        }
+    },
+    "display": {
+        "separator": " ",
+        "key": {
+            "color": "blue",
+            "bold": true
+        },
+        "value": {
+            "color": "white"
+        }
+    },
+    "modules": [
+        "title",
+        "separator",
+        "os",
+        "host",
+        "kernel",
+        "uptime",
+        "packages",
+        "shell",
+        "wm",
+        "theme",
+        "icons",
+        "font",
+        "terminalfont",
+        "cpu",
+        "gpu",
+        "memory",
+        "swap",
+        "disk",
+        "localip",
+        "battery",
+        "locale",
+        "break",
+        "colors"
+    ],
+    "title": {
+        "format": "FoamyOS {#1}  ·  {#2}",
+        "color": "blue",
+        "bold": true
+    },
+    "separator": {
+        "string": "──────────────────────────────────────────",
+        "color": "bright_black"
+    },
+    "os": {
+        "format": "OS      │ {name} {version} ({codename})",
+        "color": "green"
+    },
+    "host": {
+        "format": "Host    │ {model}",
+        "color": "yellow"
+    },
+    "kernel": {
+        "format": "Kernel  │ {version} ({arch})",
+        "color": "magenta"
+    },
+    "uptime": {
+        "format": "Uptime  │ {days}d {hours}h {minutes}m",
+        "color": "cyan"
+    },
+    "packages": {
+        "format": "Packages│ {count} ({managers})",
+        "color": "blue"
+    },
+    "shell": {
+        "format": "Shell   │ {name} {version}",
+        "color": "magenta"
+    },
+    "wm": {
+        "format": "WM      │ {name} {version}",
+        "color": "cyan"
+    },
+    "theme": {
+        "format": "GTK     │ {name}",
+        "color": "magenta"
+    },
+    "icons": {
+        "format": "Icons   │ {name}",
+        "color": "green"
+    },
+    "font": {
+        "format": "Font    │ {name} {size}",
+        "color": "yellow"
+    },
+    "terminalfont": {
+        "format": "Term    │ {name} {size}",
+        "color": "magenta"
+    },
+    "cpu": {
+        "format": "CPU     │ {name} ({cores} cores) @ {freq} GHz",
+        "color": "red"
+    },
+    "gpu": {
+        "format": "GPU     │ {name} ({driver})",
+        "color": "green"
+    },
+    "memory": {
+        "format": "RAM     │ {used} / {total} ({percent_used}%)",
+        "color": "yellow"
+    },
+    "swap": {
+        "format": "Swap    │ {used} / {total} ({percent_used}%)",
+        "color": "peach"
+    },
+    "disk": {
+        "format": "Disk    │ {used} / {total} ({percent_used}%)",
+        "color": "cyan"
+    },
+    "localip": {
+        "format": "IP      │ {ip}",
+        "color": "blue"
+    },
+    "battery": {
+        "format": "Battery │ {capacity}% {status}",
+        "color": "magenta"
+    },
+    "locale": {
+        "format": "Locale  │ {locale}",
+        "color": "green"
+    },
+    "colors": {
+        "format": "{color1}{color2}{color3}{color4}{color5}{color6}{color7}{color8}{color9}{color10}{color11}{color12}{color13}{color14}{color15}{color16}",
+        "color1": "███",
+        "color2": "███",
+        "color3": "███",
+        "color4": "███",
+        "color5": "███",
+        "color6": "███",
+        "color7": "███",
+        "color8": "███",
+        "color9": "███",
+        "color10": "███",
+        "color11": "███",
+        "color12": "███",
+        "color13": "███",
+        "color14": "███",
+        "color15": "███",
+        "color16": "███"
+    }
+}
+JSON
+
+# ---------------------------------------------------------------------------
+# lsd config (system-wide fallback) — ensure icons render with Nerd Font.
+# ---------------------------------------------------------------------------
+mkdir -p /etc/lsd
+cat > /etc/lsd/config.yaml << 'YAML'
+classic: false
+icons:
+  when: always
+  theme: fancy
+  separator: " "
+layout: grid
+hyperlink: auto
+indicator: true
+total-size: false
+date: "+%b %d %H:%M"
+size: default
+sorting:
+  column: name
+  reverse: false
+  dir-grouping: first
+blocks:
+  - permission
+  - user
+  - group
+  - size
+  - date
+  - name
+  - git
+color:
+  when: auto
+  theme: default
+YAML
+
+# ---------------------------------------------------------------------------
+# btop++ system theme + config
+# ---------------------------------------------------------------------------
+mkdir -p /usr/share/btop/themes /etc/skel/.config/btop
+if [ -f /etc/skel/.config/btop/btop.conf ]; then
+    : # keep skel-provided config
+else
+    cat > /etc/skel/.config/btop/btop.conf << 'BTOP'
+color_theme = "foamyos"
+theme_background = False
+truecolor = True
+rounded_corners = True
+update_ms = 1000
+shown_boxes = "cpu mem net proc"
+vim_keys = False
+BTOP
+fi
+
+# ---------------------------------------------------------------------------
+# Set up for live user (created by 9501 before this hook).
+# ---------------------------------------------------------------------------
+if id foamy >/dev/null 2>&1; then
+    mkdir -p /home/foamy/.config/fish /home/foamy/.config/fastfetch \
+             /home/foamy/.config/lsd /home/foamy/.config/btop
+    cp -f /etc/fish/conf.d/foamy.fish /home/foamy/.config/fish/config.fish
+    cp -f /etc/starship.toml /home/foamy/.config/starship.toml
+    cp -f /etc/fastfetch/config.jsonc /home/foamy/.config/fastfetch/config.jsonc
+    cp -f /etc/lsd/config.yaml /home/foamy/.config/lsd/config.yaml
+    if [ -f /etc/skel/.config/btop/btop.conf ]; then
+        cp -f /etc/skel/.config/btop/btop.conf /home/foamy/.config/btop/btop.conf
+    fi
+    chown -R foamy:foamy /home/foamy/.config
+fi
+
+# Make sure the monospace Nerd Font is the default for GNOME Terminal profiles
+# (dconf schema already sets interface monospace; terminal picks it up).
+
+exit 0

@@ -1,0 +1,645 @@
+#!/usr/bin/env python3
+"""FoamyOS first-login tour and celebration.
+
+A small GTK4 app: confetti and streamers over the FoamyOS logo, a braille
+spinner, the FoamyOS welcome chime, then a short guided tour of the desktop.
+The final "All done!" fades the window away to reveal the normal desktop.
+
+Autostart runs it once per user. The launcher can run it again with --force.
+"""
+
+import math
+import os
+import random
+import shutil
+import subprocess
+import sys
+import time
+
+import gi
+
+gi.require_version("Gtk", "4.0")
+gi.require_version("Gdk", "4.0")
+from gi.repository import Gdk, Gio, GLib, Gtk  # noqa: E402
+
+try:
+    import cairo  # noqa: E402
+except ImportError:  # pragma: no cover - python3-cairo is a package dependency
+    cairo = None
+
+APP_ID = "org.foamyos.Tour"
+LOGO_PATHS = [
+    "/usr/share/foamyos/branding/foamyos-logo.png",
+    "/usr/share/icons/hicolor/512x512/apps/foamyos.png",
+]
+CHIME_PATHS = ["/usr/share/foamyos/sounds/foamyos-chime.wav"]
+SPINNER = "⠋⠙⠸⠴⠦⠧⠇⠏"
+
+PALETTE = [
+    (0.655, 0.690, 0.675),  # sage
+    (0.580, 0.627, 0.616),  # slate
+    (0.561, 0.639, 0.624),  # sea
+    (0.498, 0.604, 0.565),  # teal
+    (0.553, 0.616, 0.478),  # olive
+    (0.788, 0.706, 0.478),  # brass
+    (0.773, 0.604, 0.420),  # amber
+    (0.553, 0.373, 0.353),  # clay
+    (0.710, 0.420, 0.388),  # rust
+    (0.698, 0.604, 0.525),  # taupe
+    (0.780, 0.643, 0.604),  # rose
+]
+
+CSS = """
+window { background-color: #070709; }
+.tour-card {
+    background-color: rgba(19, 19, 22, 0.94);
+    border: 1px solid rgba(167, 176, 172, 0.18);
+    border-radius: 18px;
+    padding: 30px 36px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(236, 230, 218, 0.04);
+}
+.tour-title { font-size: 34px; font-weight: 800; color: #ece6da; }
+.tour-hero { font-size: 42px; font-weight: 900; color: #c9bfae; }
+.tour-subtitle { font-size: 17px; color: #b4aea3; }
+.tour-body { font-size: 16px; color: #ece6da; }
+.tour-tip { font-size: 14px; color: #a7b0ac; }
+.tour-small { font-size: 13px; color: #8f8f97; }
+.tour-spinner { font-size: 24px; color: #7f9a90; }
+button {
+    background-color: #1d1d22;
+    color: #ece6da;
+    border: 1px solid #2a2a31;
+    border-radius: 8px;
+    padding: 10px 22px;
+    font-weight: 600;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+button:hover { background-color: #2a2a31; border-color: #3a3a43; }
+button:disabled { color: #5f5f68; background-color: #131316; }
+button.suggested {
+    background-color: #a7b0ac;
+    color: #070709;
+    border-color: #a7b0ac;
+}
+button.suggested:hover { background-color: #c9bfae; border-color: #c9bfae; }
+"""
+
+
+def marker_path():
+    return os.path.expanduser("~/.config/foamyos/tour-done")
+
+
+def running_live():
+    """True when this session is the live USB, not an installed system."""
+    try:
+        with open("/proc/cmdline", "r", encoding="utf-8") as handle:
+            if "boot=live" in handle.read().split():
+                return True
+    except OSError:
+        pass
+    return os.path.isdir("/run/live")
+
+
+def mark_tour_done():
+    try:
+        os.makedirs(os.path.dirname(marker_path()), exist_ok=True)
+        with open(marker_path(), "w", encoding="utf-8") as handle:
+            handle.write("done\n")
+    except OSError:
+        pass
+
+
+def play_chime():
+    for path in CHIME_PATHS:
+        if not os.path.exists(path):
+            continue
+        for player in (
+            ["pw-play", path],
+            ["paplay", path],
+            ["aplay", "-q", path],
+            ["ffplay", "-nodisp", "-autoexit", "-loglevel", "quiet", path],
+        ):
+            if shutil.which(player[0]):
+                try:
+                    subprocess.Popen(
+                        player,
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                    )
+                    return
+                except OSError:
+                    continue
+
+
+def logo_path():
+    for path in LOGO_PATHS:
+        if os.path.exists(path):
+            return path
+    return None
+
+
+class Particle:
+    def __init__(self, streamer=False):
+        self.x = random.random()
+        self.y = random.uniform(-1.0, 1.0)
+        self.size = random.uniform(0.006, 0.018)
+        self.color = random.choice(PALETTE)
+        self.phase = random.uniform(0, math.tau)
+        self.angle = random.uniform(0, math.tau)
+        self.spin = random.uniform(-2.0, 2.0)
+        self.sway = random.uniform(0.004, 0.02)
+        self.streamer = streamer
+        if streamer:
+            self.vy = random.uniform(0.05, 0.13)
+            self.length = random.uniform(0.05, 0.16)
+            self.size = random.uniform(0.0015, 0.0035)
+        else:
+            self.vy = random.uniform(0.05, 0.16)
+
+
+class TourWindow(Gtk.ApplicationWindow):
+    def __init__(self, app, force=False, autostart=False):
+        super().__init__(application=app)
+        self.app = app
+        self.force = force
+        self.autostart = autostart
+        self.set_title("Welcome to FoamyOS")
+        self.set_default_size(1040, 680)
+        self.set_opacity(0.0)
+        self._running = True
+        self._index = 0
+        self._spinner_index = 0
+        self._last_tick = time.monotonic()
+        self._chime_played = False
+        self._fading = False
+        self._celebration_timer = None
+
+        self.particles = [Particle() for _ in range(90)]
+        self.streamers = [Particle(streamer=True) for _ in range(14)]
+
+        self._install_css()
+        self._build_ui()
+        self._start_timers()
+
+        self.connect("map", self._on_map)
+        self.connect("close-request", self._on_close)
+
+    # ------------------------------------------------------------------ UI --
+    def _install_css(self):
+        provider = Gtk.CssProvider()
+        try:
+            try:
+                provider.load_from_string(CSS)
+            except (AttributeError, TypeError):
+                provider.load_from_data(CSS.encode("utf-8"))
+        except Exception:
+            # A missing CSS feature should never stop the welcome tour.
+            return
+        display = Gdk.Display.get_default()
+        if display is not None:
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
+            )
+
+    def _build_ui(self):
+        overlay = Gtk.Overlay()
+        overlay.set_hexpand(True)
+        overlay.set_vexpand(True)
+
+        self.background = Gtk.DrawingArea()
+        self.background.set_draw_func(self._draw_background)
+        self.background.set_hexpand(True)
+        self.background.set_vexpand(True)
+        overlay.set_child(self.background)
+
+        self.content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
+        self.content.set_hexpand(True)
+        self.content.set_vexpand(True)
+        self.content.set_margin_top(26)
+        self.content.set_margin_bottom(24)
+        self.content.set_margin_start(34)
+        self.content.set_margin_end(34)
+        overlay.add_overlay(self.content)
+
+        path = logo_path()
+        self.logo = Gtk.Picture()
+        if path:
+            self.logo.set_filename(path)
+        self.logo.set_content_fit(Gtk.ContentFit.CONTAIN)
+        self.logo.set_can_shrink(True)
+        self.logo.set_size_request(150, 150)
+        self.logo.set_halign(Gtk.Align.CENTER)
+        self.content.append(self.logo)
+
+        self.stack = Gtk.Stack()
+        self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+        self.stack.set_transition_duration(420)
+        self.stack.set_vexpand(True)
+        self.stack.set_hexpand(True)
+        self.content.append(self.stack)
+
+        self.pages = []
+        self._add_celebration_page()
+        self._add_slide(
+            "This is your desktop",
+            "dialog-information-symbolic",
+            [
+                "The bar at the top shows the time, network and battery on the right. "
+                "Click it for quick settings, sound and power.",
+                "The dock holds your favourite apps. Click an icon to open it, or "
+                "right-click for more options.",
+            ],
+            "Tip: drag a window to the top edge to make it full screen.",
+        )
+        self._add_slide(
+            "Find everything with Activities",
+            "system-search-symbolic",
+            [
+                "Press the <b>Super</b> key (the Windows key) or click <b>Activities</b> "
+                "to open the overview.",
+                "Start typing to search apps, files and settings. Press <b>Esc</b> to "
+                "close the overview.",
+            ],
+            "Tip: Super + arrow keys snaps windows to the left, right or corners.",
+        )
+        self._add_slide(
+            "Get connected",
+            "network-wireless-symbolic",
+            [
+                "Click the network icon in the top-right corner to join a Wi-Fi network.",
+                "FoamyOS includes firmware for common Intel, Realtek, MediaTek, Broadcom "
+                "and Qualcomm wireless cards.",
+            ],
+            "Tip: open Settings → Network for saved networks and airplane mode.",
+        )
+        self._add_slide(
+            "Your files, your way",
+            "system-file-manager-symbolic",
+            [
+                "Open <b>Files</b> from the dock. Your documents, downloads and pictures "
+                "live in your Home folder.",
+                "Plug in a USB drive and it appears in the sidebar. Eject it from the "
+                "arrow next to its name before removing it.",
+            ],
+            "Tip: press Ctrl+L in Files to type a path directly.",
+        )
+        self._add_slide(
+            "Make it yours",
+            "preferences-desktop-theme-symbolic",
+            [
+                "Settings → Appearance lets you change the wallpaper, accent colour, "
+                "dark mode and icons.",
+                "<b>Tweaks</b> adds fonts, window buttons and startup apps. Try the "
+                "FoamyOS dark themes already installed.",
+            ],
+            "Tip: right-click the desktop wallpaper in Settings for more choices.",
+        )
+        self._add_slide(
+            "Stay up to date",
+            "software-update-available-symbolic",
+            [
+                "FoamyOS uses Debian's repositories plus its own local package source.",
+                "Open <b>Terminal</b> and run <b>sudo apt update</b> then "
+                "<b>sudo apt upgrade</b> to install updates.",
+            ],
+            "Tip: the FoamyOS app menu also has About FoamyOS and Install FoamyOS.",
+        )
+        self._add_slide(
+            "All done! 🎉",
+            "emblem-ok-symbolic",
+            [
+                "You're ready to explore FoamyOS.",
+                "Have fun, stay foamy, and make this desktop your own.",
+            ],
+            "You can re-open this tour any time from the FoamyOS app menu.",
+            final=True,
+        )
+
+        footer = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        footer.set_margin_top(4)
+        self.back_button = Gtk.Button(label="Back")
+        self.back_button.connect("clicked", self._on_back)
+        footer.append(self.back_button)
+
+        self.dots = Gtk.Label()
+        self.dots.add_css_class("tour-small")
+        self.dots.set_hexpand(True)
+        self.dots.set_xalign(0.5)
+        footer.append(self.dots)
+
+        self.skip_button = Gtk.Button(label="Skip tour")
+        self.skip_button.connect("clicked", self._on_skip)
+        footer.append(self.skip_button)
+
+        self.next_button = Gtk.Button(label="Let's go")
+        self.next_button.add_css_class("suggested")
+        self.next_button.connect("clicked", self._on_next)
+        footer.append(self.next_button)
+        self.content.append(footer)
+
+        self._spinner_label = Gtk.Label()
+        self._spinner_label.add_css_class("tour-spinner")
+        self._spinner_label.set_visible(False)
+
+        self.overlay = overlay
+        self.overlay.add_overlay(self._spinner_overlay())
+
+        self.confetti = Gtk.DrawingArea()
+        self.confetti.set_draw_func(self._draw_confetti)
+        self.confetti.set_hexpand(True)
+        self.confetti.set_vexpand(True)
+        self.confetti.set_can_target(False)
+        self.overlay.add_overlay(self.confetti)
+
+        self.set_child(self.overlay)
+        self._update_controls()
+
+    def _spinner_overlay(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
+        box.set_valign(Gtk.Align.END)
+        box.set_halign(Gtk.Align.CENTER)
+        box.set_margin_bottom(18)
+        box.append(self._spinner_label)
+        return box
+
+    def _add_celebration_page(self):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        box.set_valign(Gtk.Align.CENTER)
+        box.set_halign(Gtk.Align.CENTER)
+
+        if self.force:
+            heading_text = "Welcome back to FoamyOS!"
+            subtitle_text = "Here's a quick tour of your desktop."
+        else:
+            heading_text = "Welcome to FoamyOS!"
+            subtitle_text = "Installation complete — let's take a quick tour."
+
+        title = Gtk.Label(label=heading_text)
+        title.add_css_class("tour-hero")
+        box.append(title)
+
+        subtitle = Gtk.Label(label=subtitle_text)
+        subtitle.add_css_class("tour-subtitle")
+        subtitle.set_wrap(True)
+        subtitle.set_justify(Gtk.Justification.CENTER)
+        box.append(subtitle)
+
+        spinner = Gtk.Label(label=f"{SPINNER[0]}  Preparing your welcome…")
+        spinner.add_css_class("tour-spinner")
+        box.append(spinner)
+        self._celebration_spinner = spinner
+
+        note = Gtk.Label(label="Confetti, streamers and a little chime included.")
+        note.add_css_class("tour-small")
+        box.append(note)
+
+        self.stack.add_named(box, "celebration")
+        self.pages.append("celebration")
+
+    def _add_slide(self, title, icon, paragraphs, tip=None, final=False):
+        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+        card.add_css_class("tour-card")
+        card.set_valign(Gtk.Align.CENTER)
+        card.set_halign(Gtk.Align.CENTER)
+        card.set_size_request(760, -1)
+
+        image = Gtk.Image.new_from_icon_name(icon)
+        image.set_pixel_size(54)
+        image.set_halign(Gtk.Align.CENTER)
+        card.append(image)
+
+        heading = Gtk.Label()
+        heading.set_markup(f"<span>{GLib.markup_escape_text(title)}</span>")
+        heading.add_css_class("tour-hero" if final else "tour-title")
+        heading.set_wrap(True)
+        heading.set_justify(Gtk.Justification.CENTER)
+        card.append(heading)
+
+        for paragraph in paragraphs:
+            label = Gtk.Label()
+            label.set_markup(paragraph)
+            label.add_css_class("tour-body")
+            label.set_wrap(True)
+            label.set_justify(Gtk.Justification.CENTER)
+            label.set_max_width_chars(72)
+            card.append(label)
+
+        if tip:
+            tip_label = Gtk.Label()
+            tip_label.set_markup(GLib.markup_escape_text(tip))
+            tip_label.add_css_class("tour-tip")
+            tip_label.set_wrap(True)
+            tip_label.set_justify(Gtk.Justification.CENTER)
+            card.append(tip_label)
+
+        name = f"slide-{len(self.pages)}"
+        self.stack.add_named(card, name)
+        self.pages.append(name)
+
+    # --------------------------------------------------------------- timers --
+    def _start_timers(self):
+        GLib.timeout_add(16, self._on_tick)
+        GLib.timeout_add(450, self._begin_fade_in)
+        self._celebration_timer = GLib.timeout_add_seconds(5, self._celebration_elapsed)
+
+    def _begin_fade_in(self):
+        if self._running and not self._fading:
+            self._animate_opacity(0.0, 1.0, 650)
+        return False
+
+    def _celebration_elapsed(self):
+        self._celebration_timer = None
+        if self._running and self._index == 0:
+            self._go_to(1)
+        return False
+
+    def _on_map(self, *_args):
+        if not self._chime_played:
+            self._chime_played = True
+            GLib.timeout_add(500, lambda: (play_chime(), False)[1])
+
+    def _on_tick(self):
+        if not self._running:
+            return False
+        now = time.monotonic()
+        dt = min(0.05, now - self._last_tick)
+        self._last_tick = now
+
+        for particle in self.particles + self.streamers:
+            particle.y += particle.vy * dt
+            particle.x += math.sin(now * 1.4 + particle.phase) * particle.sway * dt
+            particle.angle += particle.spin * dt
+            if particle.y > 1.12:
+                particle.y = random.uniform(-0.8, -0.05)
+                particle.x = random.random()
+            if particle.x < -0.1:
+                particle.x = 1.05
+            elif particle.x > 1.1:
+                particle.x = -0.05
+
+        self._spinner_index = (self._spinner_index + 1) % len(SPINNER)
+        if hasattr(self, "_celebration_spinner"):
+            self._celebration_spinner.set_text(
+                f"{SPINNER[self._spinner_index]}  Preparing your welcome…"
+            )
+        self.background.queue_draw()
+        self.confetti.queue_draw()
+        return True
+
+    # --------------------------------------------------------------- drawing --
+    def _draw_background(self, area, context, width, height):
+        if cairo is None:
+            context.set_source_rgb(0.027, 0.027, 0.035)
+            context.paint()
+            return
+        gradient = cairo.LinearGradient(0, 0, 0, height)
+        gradient.add_color_stop_rgb(0.0, 0.075, 0.075, 0.086)
+        gradient.add_color_stop_rgb(1.0, 0.027, 0.027, 0.035)
+        context.set_source(gradient)
+        context.paint()
+
+    def _draw_confetti(self, area, context, width, height):
+        if cairo is None:
+            return
+        level = 1.0 if self._index == 0 else 0.42
+        alpha_scale = 0.85 if self._index == 0 else 0.48
+
+        for particle in self.streamers:
+            x = particle.x * width
+            y = particle.y * height
+            length = particle.length * height
+            wobble = math.sin(self._last_tick * 1.8 + particle.phase) * width * 0.02
+            context.save()
+            context.set_line_width(max(1.5, particle.size * width))
+            context.set_line_cap(cairo.LINE_CAP_ROUND)
+            r, g, b = particle.color
+            context.set_source_rgba(r, g, b, alpha_scale * 0.8)
+            context.move_to(x, y)
+            context.curve_to(
+                x + wobble, y + length * 0.33,
+                x - wobble, y + length * 0.66,
+                x + wobble * 0.5, y + length,
+            )
+            context.stroke()
+            context.restore()
+
+        for particle in self.particles:
+            if level < 0.5 and random.random() > level:
+                continue
+            x = particle.x * width
+            y = particle.y * height
+            size = particle.size * min(width, height)
+            r, g, b = particle.color
+            context.save()
+            context.translate(x, y)
+            context.rotate(particle.angle)
+            context.set_source_rgba(r, g, b, alpha_scale)
+            if particle.size > 0.013:
+                radius = size * 0.42
+                context.arc(0, 0, radius, 0, math.tau)
+                context.fill()
+            else:
+                context.rectangle(-size * 0.5, -size * 0.28, size, size * 0.56)
+                context.fill()
+            context.restore()
+
+    # -------------------------------------------------------------- controls --
+    def _update_controls(self):
+        total = len(self.pages)
+        dots = []
+        for index in range(total):
+            dots.append("●" if index == self._index else "○")
+        self.dots.set_text("  ".join(dots))
+        self.back_button.set_sensitive(self._index > 0)
+        if self._index == 0:
+            self.next_button.set_label("Let's go")
+        elif self._index == total - 1:
+            self.next_button.set_label("Finish")
+        else:
+            self.next_button.set_label("Next")
+        self.skip_button.set_visible(self._index < total - 1)
+
+    def _go_to(self, index):
+        if not 0 <= index < len(self.pages):
+            return
+        self._index = index
+        self.stack.set_visible_child_name(self.pages[index])
+        self._update_controls()
+
+    def _on_next(self, *_args):
+        if self._index == len(self.pages) - 1:
+            self._finish()
+            return
+        self._go_to(self._index + 1)
+
+    def _on_back(self, *_args):
+        self._go_to(self._index - 1)
+
+    def _on_skip(self, *_args):
+        self._finish()
+
+    def _on_close(self, *_args):
+        self._running = False
+        mark_tour_done()
+        return False
+
+    def _animate_opacity(self, start, end, duration_ms, done=None):
+        steps = max(1, int(duration_ms / 16))
+        state = {"step": 0}
+
+        def step():
+            state["step"] += 1
+            fraction = min(1.0, state["step"] / steps)
+            self.set_opacity(start + (end - start) * fraction)
+            if state["step"] >= steps:
+                if done:
+                    done()
+                return False
+            return True
+
+        GLib.timeout_add(16, step)
+
+    def _finish(self):
+        if self._fading:
+            return
+        self._fading = True
+        mark_tour_done()
+        self._animate_opacity(1.0, 0.0, 900, self._close)
+
+    def _close(self):
+        self._running = False
+        self.close()
+        self.app.quit()
+
+
+class TourApp(Gtk.Application):
+    def __init__(self, force=False, autostart=False):
+        super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        self.force = force
+        self.autostart = autostart
+        self.window = None
+
+    def do_activate(self):
+        if (
+            self.autostart
+            and not self.force
+            and (running_live() or os.path.exists(marker_path()))
+        ):
+            self.quit()
+            return
+        if self.window is None:
+            self.window = TourWindow(self, force=self.force, autostart=self.autostart)
+        self.window.present()
+
+
+def main():
+    args = sys.argv[1:]
+    force = "--force" in args
+    autostart = "--autostart" in args
+    app = TourApp(force=force, autostart=autostart)
+    return app.run([sys.argv[0]])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

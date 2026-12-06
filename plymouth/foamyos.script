@@ -1,0 +1,183 @@
+# FoamyOS Plymouth theme — clean Catppuccin Mocha / btop++ inspired boot.
+#
+# Minimal, sleek: dark Mocha backdrop, centered logo with a soft glow,
+# a smooth ring spinner, a thin accent progress bar, and gentle floating
+# "foam" bubbles. No confetti.
+
+width = Window.GetWidth();
+height = Window.GetHeight();
+
+Window.SetBackgroundTopColor(0.067, 0.067, 0.106);
+Window.SetBackgroundBottomColor(0.094, 0.094, 0.145);
+
+anim_time = 0;
+boot_progress = -1;
+fake_progress = 0.03;
+last_fill_w = -1;
+last_spinner = -1;
+
+# --- glow behind logo ---
+glow_img = Image("glow.png");
+glow_size = Math.Int(Math.Min(width, height) * 0.55);
+if (glow_size < 220) glow_size = 220;
+glow_img = glow_img.Scale(glow_size, glow_size);
+glow = Sprite(glow_img);
+glow.SetPosition((width - glow_size) / 2, Math.Int(height * 0.16), 5);
+glow.SetOpacity(0.65);
+
+# --- logo ---
+logo_native = Image("foamyos-logo.png");
+logo_w0 = logo_native.GetWidth();
+logo_h0 = logo_native.GetHeight();
+target_h = Math.Int(Math.Min(height * 0.20, 200));
+target_w = Math.Int(target_h * logo_w0 / logo_h0);
+if (target_w > width * 0.45) {
+    target_w = Math.Int(width * 0.45);
+    target_h = Math.Int(target_w * logo_h0 / logo_w0);
+}
+logo_x = (width - target_w) / 2;
+logo_y = Math.Int(height * 0.24);
+logo_img = logo_native.Scale(target_w, target_h);
+logo = Sprite(logo_img);
+logo.SetPosition(logo_x, logo_y, 20);
+
+# --- wordmark title ---
+title_base = Image.Text("FoamyOS", 0.804, 0.839, 0.957);
+title_h = Math.Int(Math.Max(18, Math.Min(width, height) * 0.030));
+title_w = Math.Int(title_base.GetWidth() * title_h / title_base.GetHeight());
+title_img = title_base.Scale(title_w, title_h);
+title = Sprite(title_img);
+title_y = logo_y + target_h + Math.Int(height * 0.035);
+title.SetPosition((width - title_w) / 2, title_y, 30);
+
+# --- spinner frames (pre-rendered ring) ---
+NUM = 12;
+spinner_size = Math.Int(Math.Min(width, height) * 0.05);
+if (spinner_size < 28) spinner_size = 28;
+if (spinner_size > 56) spinner_size = 56;
+spinner_y = title_y + title_h + Math.Int(height * 0.04);
+for (i = 0; i < NUM; i++) {
+    img = Image("spinner-" + i + ".png");
+    img = img.Scale(spinner_size, spinner_size);
+    sp[i] = Sprite(img);
+    sp[i].SetPosition((width - spinner_size) / 2, spinner_y, 30);
+    sp[i].SetOpacity(0);
+}
+sp[0].SetOpacity(1);
+
+# --- status text ---
+status_text = "Starting FoamyOS...";
+status_h = Math.Int(Math.Max(14, Math.Min(width, height) * 0.022));
+status_y = spinner_y + spinner_size + Math.Int(height * 0.03);
+fun set_status(msg) {
+    if (msg == global.status_text) return;
+    global.status_text = msg;
+    base = Image.Text(msg, 0.651, 0.678, 0.784);
+    w = Math.Int(base.GetWidth() * global.status_h / base.GetHeight());
+    img = base.Scale(w, global.status_h);
+    global.status_sprite.SetImage(img);
+    global.status_sprite.SetPosition((global.width - w) / 2, global.status_y, 30);
+}
+status_base = Image.Text(status_text, 0.651, 0.678, 0.784);
+status_w = Math.Int(status_base.GetWidth() * status_h / status_base.GetHeight());
+status_img0 = status_base.Scale(status_w, status_h);
+status_sprite = Sprite(status_img0);
+status_sprite.SetPosition((width - status_w) / 2, status_y, 30);
+
+# --- progress bar ---
+bar_w = Math.Int(width * 0.42);
+if (bar_w < 240) bar_w = 240;
+if (bar_w > width - 80) bar_w = width - 80;
+bar_h = Math.Int(Math.Max(4, height * 0.006));
+bar_x = (width - bar_w) / 2;
+bar_y = height - Math.Int(height * 0.12);
+
+bg_img = Image("progress-bg.png").Scale(bar_w, bar_h);
+bg = Sprite(bg_img);
+bg.SetPosition(bar_x, bar_y, 15);
+
+fill_base = Image("progress-fill.png");
+fill_img = fill_base.Scale(1, bar_h);
+fill = Sprite(fill_img);
+fill.SetPosition(bar_x, bar_y, 16);
+
+fun update_progress(p) {
+    if (p < 0) return;
+    if (p > 1) p = 1;
+    fw = Math.Int(global.bar_w * p);
+    if (fw < 1) fw = 1;
+    if (fw == global.last_fill_w) return;
+    global.last_fill_w = fw;
+    img = global.fill_base.Scale(fw, global.bar_h);
+    global.fill.SetImage(img);
+    global.fill.SetPosition(global.bar_x, global.bar_y, 16);
+}
+
+# --- floating foam bubbles (subtle) ---
+NUM_BUB = 18;
+bubble_img = Image("bubble.png");
+for (i = 0; i < NUM_BUB; i++) {
+    size = Math.Int(10 + Math.Random() * 28);
+    bimg = bubble_img.Scale(size, size);
+    bub[i] = Sprite(bimg);
+    bub_x[i] = Math.Random() * width;
+    bub_y[i] = Math.Random() * height;
+    bub_speed[i] = 6 + Math.Random() * 14;
+    bub_phase[i] = Math.Random() * 6.283;
+    bub_amp[i] = 6 + Math.Random() * 18;
+    bub[i].SetPosition(bub_x[i], bub_y[i], 8);
+    bub[i].SetOpacity(0.08 + Math.Random() * 0.12);
+}
+
+fun refresh() {
+    global.anim_time = global.anim_time + 0.016;
+
+    # gentle logo float
+    global.logo.SetPosition(global.logo_x, global.logo_y + Math.Sin(global.anim_time * 1.1) * 3, 20);
+    global.glow.SetOpacity(0.50 + 0.10 * Math.Sin(global.anim_time * 1.3));
+
+    # spinner
+    idx = Math.Int(global.anim_time * 10) % global.NUM;
+    if (idx != global.last_spinner) {
+        global.last_spinner = idx;
+        for (i = 0; i < global.NUM; i++) {
+            if (i == idx) global.sp[i].SetOpacity(1);
+            else global.sp[i].SetOpacity(0);
+        }
+    }
+
+    # bubbles
+    for (i = 0; i < global.NUM_BUB; i++) {
+        global.bub_y[i] = global.bub_y[i] - global.bub_speed[i] * 0.016;
+        if (global.bub_y[i] < -40) {
+            global.bub_y[i] = global.height + 40;
+            global.bub_x[i] = Math.Random() * global.width;
+        }
+        sway = Math.Sin(global.anim_time * 0.8 + global.bub_phase[i]) * global.bub_amp[i];
+        global.bub[i].SetPosition(global.bub_x[i] + sway, global.bub_y[i], 8);
+    }
+
+    # progress
+    if (global.boot_progress >= 0) {
+        update_progress(global.boot_progress);
+    } else {
+        if (global.fake_progress < 0.92) {
+            global.fake_progress = global.fake_progress + (0.92 - global.fake_progress) * 0.003;
+        }
+        update_progress(global.fake_progress);
+    }
+}
+
+fun boot_progress_cb(duration, progress) {
+    if (progress >= 0) global.boot_progress = progress;
+}
+fun message_cb(message) { set_status(message); }
+fun normal_cb() { set_status("Starting FoamyOS..."); }
+
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetBootProgressFunction(boot_progress_cb);
+Plymouth.SetMessageFunction(message_cb);
+Plymouth.SetDisplayNormalFunction(normal_cb);
+
+update_progress(0.03);
+refresh();

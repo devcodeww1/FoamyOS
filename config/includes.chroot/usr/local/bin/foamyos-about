@@ -1,0 +1,50 @@
+#!/bin/bash
+# FoamyOS Text-Based System Information
+# Shows detailed system info when running about or su
+
+set -e
+
+echo "========================================="
+echo "   FoamyOS 26.3 \"Owl\" System Information"
+echo "========================================="
+echo ""
+
+# OS Info
+echo "  OS:         $(cat /etc/os-release | grep PRETTY_NAME | cut -d= -f2- | tr -d '"')"
+echo "  Kernel:     $(uname -r)"
+echo "  Uptime:     $(uptime -p 2>/dev/null || echo 'unknown')"
+echo ""
+
+# Hardware Info
+echo "  CPU:        $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | xargs)"
+echo "  Cores:      $(nproc)"
+echo "  Memory:     $(free -h | grep Mem: | awk '{print $2}') used / $(free -h | grep Mem: | awk '{print $2}') total"
+echo ""
+
+# Disk Info
+echo "  Disk:       $(df -h / | grep / | awk '{print $3}') used / $(df -h / | grep / | awk '{print $2}') total ($(df -h / | grep / | awk '{print $5}') used)"
+echo ""
+
+# Network Info
+echo "  IP:         $(ip addr | grep 'inet ' | grep -v docker | head -n1 | awk '{print $2}' | cut -d/ -f1)"
+echo "  Gateway:    $(ip route | grep default | awk '{print $3}')"
+echo ""
+
+# Desktop Info
+echo "  DE:         $(echo $XDG_CURRENT_DESKTOP | tr '[:upper:]' '[:lower:]')"
+echo "  WM:         $(cat /etc/hostname)"
+echo ""
+
+# FoamyOS Specific
+echo "  Logo:       $(cat /etc/foamyos-version 2>/dev/null || echo 'FoamyOS')"
+echo "  Build:      $(ls -la /var/lib/dpkg/status 2>/dev/null | grep 'Status' | head -n1 | cut -d: -f2- | xargs)"
+
+echo ""
+echo "========================================="
+echo "  Press Ctrl-C to exit, or just close this window"
+echo "========================================="
+
+# Wait for user
+while true; do
+    sleep 30
+done

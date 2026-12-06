@@ -1,0 +1,41 @@
+#!/bin/bash
+# Remove the handful of optional "recommends" apps that still clutter the
+# application grid. The core desktop packages are installed explicitly from
+# config/package-lists/foamyos.list.chroot, so nothing needed is removed here.
+
+set -e
+
+export DEBIAN_FRONTEND=noninteractive
+
+OPTIONAL_APPS="
+    evolution-ews-core
+    gnome-browser-connector
+    gnome-remote-desktop
+    gnome-software
+    gnome-tour
+    gnome-user-docs
+    yelp
+    tracker
+    tracker-miner-fs
+    tracker-extract
+    localsearch
+"
+
+remove=()
+for pkg in $OPTIONAL_APPS; do
+    if dpkg-query -W -f='${Status}\n' "$pkg" 2>/dev/null | grep -q 'install ok installed'; then
+        remove="$remove $pkg"
+    fi
+done
+
+if [ -n "$remove" ]; then
+    # Do not use --auto-remove here: the goal is to hide optional apps, not to
+    # recursively remove shared libraries that another desktop package needs.
+    apt-get purge -y $remove >/dev/null 2>&1 || true
+fi
+
+# Refresh the menus after removing desktop files.
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+update-icon-caches /usr/share/icons/hicolor >/dev/null 2>&1 || true
+
+exit 0

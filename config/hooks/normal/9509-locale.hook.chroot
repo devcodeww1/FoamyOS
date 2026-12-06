@@ -1,0 +1,25 @@
+#!/bin/bash
+# Set a predictable locale and keyboard layout for the live session.
+
+set -e
+
+# Locale: en_US.UTF-8
+if [ -f /etc/locale.gen ]; then
+    sed -i 's/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen
+fi
+locale-gen || true
+cat > /etc/default/locale << 'EOF'
+LANG=en_US.UTF-8
+LC_ALL=en_US.UTF-8
+EOF
+
+# Keyboard: US layout
+cat > /etc/default/keyboard << 'EOF'
+XKBMODEL="pc105"
+XKBLAYOUT="us"
+XKBVARIANT=""
+XKBOPTIONS=""
+BACKSPACE="guess"
+EOF
+
+exit 0

@@ -1,0 +1,38 @@
+# FoamyOS lsd configuration
+# Uses the vendored JetBrainsMono Nerd Font Mono so every icon (including
+# Pictures, Music and Downloads) renders as a proper glyph instead of an emoji
+# fallback or a tofu box.
+classic: false
+
+icons:
+  when: always
+  theme: fancy
+  separator: " "
+
+layout: grid
+hyperlink: auto
+indicator: true
+total-size: false
+dereference: false
+no-symlink: false
+
+date: "+%b %d %H:%M"
+size: default
+
+sorting:
+  column: name
+  reverse: false
+  dir-grouping: first
+
+blocks:
+  - permission
+  - user
+  - group
+  - size
+  - date
+  - name
+  - git
+
+color:
+  when: auto
+  theme: default

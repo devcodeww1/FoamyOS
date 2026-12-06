@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=FoamyOS Welcome Tour
+Comment=Show the FoamyOS welcome tour on first login
+Exec=/usr/local/bin/foamyos-tour --autostart
+Icon=foamyos
+Terminal=false
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=2
+OnlyShowIn=GNOME;

@@ -1,0 +1,104 @@
+#!/bin/bash
+# Ensure Wi-Fi is not soft-blocked and NetworkManager can manage it on boot.
+# Helpful on laptops where firmware exists but the radio stays blocked or the
+# wireless driver is not auto-loaded.
+
+set -e
+
+mkdir -p /etc/NetworkManager/conf.d /usr/local/bin /etc/systemd/system \
+         /etc/systemd/system/gdm3.service.d
+
+# Debian's default ifupdown plugin can mark interfaces that live-boot touched
+# as unmanaged. In a live desktop NetworkManager should own every interface,
+# including wired Ethernet, otherwise Settings hides the Network panel.
+cat > /etc/NetworkManager/NetworkManager.conf << 'EOF'
+[main]
+plugins=keyfile
+
+[connectivity]
+enabled=true
+EOF
+
+cat > /etc/NetworkManager/conf.d/10-foamyos-wifi.conf << 'EOF'
+[device]
+wifi.scan-rand-mac-address=yes
+
+[connectivity]
+enabled=true
+EOF
+
+cat > /usr/local/bin/foamyos-wifi-enable << 'EOF'
+#!/bin/sh
+# Best-effort Wi-Fi recovery at boot. This runs in parallel with the session, so
+# it must never block the greeter or the desktop.
+command -v rfkill >/dev/null 2>&1 && rfkill unblock all >/dev/null 2>&1 || true
+
+# Load common wireless drivers; harmless if they are already loaded or absent.
+for m in iwlwifi iwlmvm iwldvm rtw88_8822ce rtw89_8852ce rtw89_8851be \
+         mt7921e mt7921_common mt7922e brcmfmac ath11k_pci ath12k; do
+    modprobe "$m" >/dev/null 2>&1 || true
+done
+
+if command -v nmcli >/dev/null 2>&1; then
+    # Give NetworkManager's D-Bus API a short window to answer. Keep this
+    # bounded and short: the helper must not delay the desktop.
+    tries=0
+    while [ "$tries" -lt 10 ]; do
+        state=$(nmcli -t -f STATE general 2>/dev/null || true)
+        case "$state" in
+            ""|unknown)
+                sleep 0.5
+                tries=$((tries + 1))
+                ;;
+            *)
+                break
+                ;;
+        esac
+    done
+
+    nmcli networking on >/dev/null 2>&1 || true
+    nmcli radio wifi on >/dev/null 2>&1 || true
+
+    # Make every device managed (wired and wireless), so GNOME Settings always
+    # shows Network/Wi-Fi even when live-boot configured the interface first.
+    nmcli -t -f DEVICE device 2>/dev/null | while read -r dev; do
+        [ -n "$dev" ] && nmcli device set "$dev" managed yes >/dev/null 2>&1 || true
+    done
+
+    wifi_dev=$(nmcli -t -f DEVICE,TYPE device 2>/dev/null | awk -F: '$2=="wifi"{print $1; exit}')
+    [ -n "$wifi_dev" ] || systemctl try-restart NetworkManager.service >/dev/null 2>&1 || true
+fi
+exit 0
+EOF
+chmod 0755 /usr/local/bin/foamyos-wifi-enable
+
+cat > /etc/systemd/system/foamyos-wifi-enable.service << 'EOF'
+[Unit]
+Description=FoamyOS: unblock and enable Wi-Fi
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/foamyos-wifi-enable
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+# Bring NetworkManager up before the greeter/session starts so Settings sees
+# the D-Bus service immediately; otherwise the Network panel can be hidden.
+# Do NOT make GDM wait for foamyos-wifi-enable: that helper negotiates with
+# NetworkManager and can take a few seconds, which used to delay the desktop.
+cat > /etc/systemd/system/gdm3.service.d/10-foamyos-network.conf << 'EOF'
+[Unit]
+Wants=NetworkManager.service systemd-zram-generator.service
+After=NetworkManager.service systemd-zram-generator.service
+EOF
+
+systemctl unmask NetworkManager.service >/dev/null 2>&1 || true
+systemctl enable NetworkManager.service >/dev/null 2>&1 || true
+systemctl enable foamyos-wifi-enable.service >/dev/null 2>&1 || true
+echo "foamyos-wifi-enable hook installed"
+exit 0

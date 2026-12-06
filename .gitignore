@@ -1,0 +1,29 @@
+# FoamyOS — build artifacts, caches and scratch outputs. NOT source code.
+
+# live-build / build state
+/cache/
+/chroot/
+/.build/
+/binary/
+/iso/*.iso
+
+# build logs and QEMU screenshots / serial logs
+*.log
+build/*.log
+build/qemu-*.png
+build/qemu-*.ppm
+qemu-*.png
+qemu-*.ppm
+
+# Python bytecode
+__pycache__/
+*.py[cod]
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Shell history snippets etc. should not land in the tree
+.bash_history*

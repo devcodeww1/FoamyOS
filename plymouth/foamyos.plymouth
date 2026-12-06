@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=FoamyOS
+Description=FoamyOS Dark Boot Theme
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/foamyos
+ScriptFile=/usr/share/plymouth/themes/foamyos/foamyos.script

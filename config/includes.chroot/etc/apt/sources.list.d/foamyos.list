@@ -1,0 +1,12 @@
+# FoamyOS package sources
+#
+# Debian itself (trixie, trixie-updates, trixie-security) is configured in
+# /etc/apt/sources.list by the build.
+#
+# FoamyOS packages are shipped on the ISO in a local flat repository, so
+# `apt update` always succeeds offline and extra .deb files can be dropped in.
+deb [trusted=yes] file:/opt/foamyos/repo ./
+
+# When a hosted FoamyOS repository is published (for example via GitHub Pages
+# or a normal web server), comment the file: line above and enable this one:
+# deb [trusted=yes] https://devcodeww1.github.io/FoamyOS/debian ./

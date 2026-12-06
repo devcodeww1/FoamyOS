@@ -1,0 +1,19 @@
+#!/bin/bash
+# Configure FoamyOS package sources and build the local flat repo index.
+set -e
+
+INSTALL_DIR=/opt/foamyos/repo
+mkdir -p "$INSTALL_DIR" /usr/local/bin
+
+# Keep the helper executable even if the include lost its mode.
+chmod 0755 /usr/local/bin/foamyos-repo-index 2>/dev/null || true
+
+# Ensure the flat repository index exists and is valid.
+if [ -x /usr/local/bin/foamyos-repo-index ]; then
+    /usr/local/bin/foamyos-repo-index >/dev/null 2>&1 || true
+fi
+[ -f "$INSTALL_DIR/Packages" ] || : > "$INSTALL_DIR/Packages"
+[ -f "$INSTALL_DIR/Packages.gz" ] || gzip -9c "$INSTALL_DIR/Packages" > "$INSTALL_DIR/Packages.gz"
+
+echo "FoamyOS local APT repo ready at $INSTALL_DIR"
+exit 0

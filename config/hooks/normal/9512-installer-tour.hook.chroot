@@ -1,0 +1,59 @@
+#!/bin/bash
+# Final wiring for the FoamyOS installer, first-login tour and celebratory
+# Plymouth splash. Runs after the branding hook so the theme image is present.
+
+set -e
+
+# Executables
+for script in \
+    /usr/local/bin/foamyos-installer \
+    /usr/local/bin/foamyos-celebrate \
+    /usr/local/bin/foamyos-tour \
+    /usr/local/bin/foamyos-repo-index
+do
+    [ -f "$script" ] && chmod 0755 "$script"
+done
+
+# Readable shared assets
+chmod 0644 /usr/share/foamyos/logo.txt 2>/dev/null || true
+chmod 0644 /usr/share/foamyos/applogo.txt 2>/dev/null || true
+chmod 0644 /usr/share/foamyos/sounds/foamyos-chime.wav 2>/dev/null || true
+chmod 0644 /usr/share/applications/foamyos-install.desktop 2>/dev/null || true
+chmod 0644 /usr/share/applications/foamyos-tour.desktop 2>/dev/null || true
+chmod 0644 /etc/xdg/autostart/foamyos-tour.desktop 2>/dev/null || true
+
+# Plymouth reads its images from the theme directory.
+THEME_DIR=/usr/share/plymouth/themes/foamyos
+for asset in background.png foamyos-logo.png foamyos-wordmark.png progress-bg.png progress-fill.png; do
+    if [ -f "/usr/share/foamyos/branding/$asset" ]; then
+        mkdir -p "$THEME_DIR"
+        cp -f "/usr/share/foamyos/branding/$asset" "$THEME_DIR/$asset"
+        chmod 0644 "$THEME_DIR/$asset"
+    fi
+done
+
+# Pre-rendered spinner frames (spinner-0.png .. spinner-11.png).
+for asset in /usr/share/foamyos/branding/spinner-*.png; do
+    [ -f "$asset" ] || continue
+    mkdir -p "$THEME_DIR"
+    cp -f "$asset" "$THEME_DIR/$(basename "$asset")"
+    chmod 0644 "$THEME_DIR/$(basename "$asset")"
+done
+
+# Make sure the animated theme is selected and baked into the initramfs.
+if [ -f "$THEME_DIR/foamyos.plymouth" ]; then
+    update-alternatives --install \
+        /usr/share/plymouth/themes/default.plymouth default.plymouth \
+        "$THEME_DIR/foamyos.plymouth" 200 || true
+    update-alternatives --set default.plymouth "$THEME_DIR/foamyos.plymouth" || true
+fi
+
+update-desktop-database /usr/share/applications >/dev/null 2>&1 || true
+update-icon-caches /usr/share/icons/hicolor >/dev/null 2>&1 || true
+
+# Rebuild the initramfs so the new theme, its logo and the spinner frames are
+# definitely included in the boot splash.
+update-initramfs -u -k all || update-initramfs -u || true
+
+echo "FoamyOS installer, tour and Plymouth assets installed"
+exit 0

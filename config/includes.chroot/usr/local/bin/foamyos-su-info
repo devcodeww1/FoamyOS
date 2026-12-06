@@ -1,0 +1,21 @@
+#!/bin/bash
+# FoamyOS su/sudo information display
+# Shows when running su or sudo
+
+echo "========================================="
+echo "   FoamyOS 26.3 \"Owl\""
+echo "========================================="
+echo ""
+echo "  Command:    $1"
+echo ""
+if [ "$1" = "su" ] || [ "$1" = "sudo" ]; then
+    echo "  Tips:"
+    echo "  • Use 'sudo -k' to kill all sudo timestamps"
+    echo "  • Use 'su -' for a full login shell"
+    echo "  • Password is not echoed (standard security)"
+    echo "  • You are running as $(whoami)"
+fi
+echo ""
+echo "  System:     $(uname -srm)"
+echo ""
+echo "========================================="

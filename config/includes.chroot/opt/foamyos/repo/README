@@ -1,0 +1,12 @@
+# FoamyOS local package repository
+
+Drop custom `.deb` packages in this directory, then rebuild the index:
+
+    sudo foamyos-repo-index
+
+and refresh APT:
+
+    sudo apt update
+
+Debian packages/updates come from `/etc/apt/sources.list`. FoamyOS packages
+come from this directory via `/etc/apt/sources.list.d/foamyos.list`.

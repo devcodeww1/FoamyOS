@@ -1,0 +1,46 @@
+#!/bin/sh
+# FoamyOS live-build auto configuration (Debian 13 / trixie)
+
+set -e
+
+lb config noauto \
+    --mode debian \
+    --distribution trixie \
+    --archive-areas "main contrib non-free non-free-firmware" \
+    --debian-installer none \
+    --apt-indices false \
+    --apt-recommends false \
+    --apt-secure true \
+    --keyring-packages debian-archive-keyring \
+    --debootstrap-options "--variant=minbase" \
+    --apt-source-archives false \
+    --architecture amd64 \
+    --binary-filesystem fat32 \
+    --binary-images iso-hybrid \
+    --bootappend-live "boot=live components quiet splash nowatchdog nmi_watchdog=0 noresume loglevel=3 udev.log_level=3 rd.udev.log_level=3 random.trust_cpu=on systemd.show_status=auto vt.global_cursor_default=0 zswap.enabled=0 username=foamy hostname=foamyos locales=en_US.UTF-8 keyboard-layouts=us" \
+    --bootloaders syslinux \
+    --initramfs live-boot \
+    --cache true \
+    --cache-indices true \
+    --cache-packages true \
+    --chroot-filesystem squashfs \
+    --chroot-squashfs-compression-type zstd \
+    --chroot-squashfs-compression-level 15 \
+    --compression xz \
+    --firmware-binary true \
+    --firmware-chroot false \
+    --iso-application "FoamyOS" \
+    --iso-preparer "FoamyOS Build System" \
+    --iso-publisher "FoamyOS" \
+    --iso-volume "FoamyOS 26.3" \
+    --linux-flavours amd64 \
+    --linux-packages "linux-image" \
+    --mirror-bootstrap "http://deb.debian.org/debian/" \
+    --mirror-binary "http://deb.debian.org/debian/" \
+    --mirror-chroot-security "http://security.debian.org/debian-security/" \
+    --security true \
+    --source false \
+    --system live \
+    --checksums sha256 \
+    --verbose \
+    "${@}"

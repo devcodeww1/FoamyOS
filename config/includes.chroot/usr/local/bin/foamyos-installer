@@ -1,0 +1,889 @@
+#!/usr/bin/env python3
+"""FoamyOS installer.
+
+A small, dependency-free text installer for the FoamyOS live image. It copies
+the running live system to a disk, creates the user, installs GRUB for legacy
+BIOS boot, then plays the FoamyOS welcome celebration.
+
+Run it from the "Install FoamyOS" application, or directly:
+
+    sudo /usr/local/bin/foamyos-installer
+"""
+
+import curses
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+
+VERSION = "26.3 \"Owl\""
+TARGET = "/mnt"
+LOGO_PATHS = [
+    "/usr/share/foamyos/applogo.txt",
+    "/usr/share/foamyos/logo.txt",
+]
+SPINNER = "⠋⠙⠸⠴⠦⠧⠇⠏"
+LOG_PATH = "/var/log/foamyos-install.log"
+
+# Commands whose output is useful in the on-screen log.
+MAX_LOG_LINES = 9
+
+
+class InstallError(Exception):
+    pass
+
+
+def root_prefix():
+    return [] if os.geteuid() == 0 else ["sudo", "-n"]
+
+
+def run_quiet(cmd, input_text=None, check=True):
+    proc = subprocess.run(
+        root_prefix() + cmd,
+        input=input_text,
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+    )
+    if check and proc.returncode != 0:
+        raise InstallError(
+            "Command failed: {}\n{}".format(" ".join(cmd), (proc.stdout or "").strip())
+        )
+    return proc
+
+
+def run_capture(cmd):
+    return subprocess.run(
+        cmd, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+    ).stdout.strip()
+
+
+def read_logo():
+    for path in LOGO_PATHS:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                lines = [line.rstrip("\n") for line in handle]
+        except OSError:
+            continue
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines:
+            return lines
+    return ["  FoamyOS  "]
+
+
+def parent_disk(path):
+    """Return the whole-disk device for a partition path."""
+    try:
+        name = subprocess.run(
+            ["lsblk", "-no", "PKNAME", path],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        ).stdout.strip().splitlines()
+        if name:
+            return "/dev/" + name[0]
+    except OSError:
+        pass
+    real = os.path.realpath(path)
+    match = re.match(r"^(/dev/(?:nvme\d+n\d+|mmcblk\d+|sd[a-z]+|vd[a-z]+))", real)
+    if match:
+        return match.group(1)
+    return real
+
+
+def partition_path(disk):
+    if disk and disk[-1].isdigit():
+        return disk + "p1"
+    return disk + "1"
+
+
+def parse_size_gb(text):
+    match = re.match(r"([0-9.]+)\s*([KMGTP])", text.upper())
+    if not match:
+        return 0.0
+    value = float(match.group(1))
+    power = "KMGTP".index(match.group(2))
+    return value * (1024 ** power) / (1024 ** 3)
+
+
+class Installer:
+    def __init__(self, screen):
+        self.screen = screen
+        self.logo = read_logo()
+        self.log = []
+        self.disk = None
+        self.disk_size = ""
+        self.hostname = "foamyos"
+        self.username = "foamy"
+        self.password = ""
+        self.live_disk = None
+        self.root_disk = None
+
+    # ------------------------------------------------------------------ UI --
+    def setup(self):
+        curses.curs_set(0)
+        self.screen.keypad(True)
+        curses.start_color()
+        try:
+            curses.use_default_colors()
+            bg = -1
+        except curses.error:
+            bg = curses.COLOR_BLACK
+        colors = {
+            1: (curses.COLOR_CYAN, bg),
+            2: (curses.COLOR_BLUE, bg),
+            3: (curses.COLOR_MAGENTA, bg),
+            4: (curses.COLOR_GREEN, bg),
+            5: (curses.COLOR_YELLOW, bg),
+            6: (curses.COLOR_RED, bg),
+            7: (curses.COLOR_WHITE, bg),
+            8: (curses.COLOR_BLACK, curses.COLOR_CYAN),
+        }
+        for number, (fg, bgc) in colors.items():
+            curses.init_pair(number, fg, bgc)
+        self.screen.bkgd(" ", curses.color_pair(7))
+
+    def attr(self, pair=7, bold=False):
+        value = curses.color_pair(pair)
+        if bold:
+            value |= curses.A_BOLD
+        return value
+
+    def size(self):
+        rows, cols = self.screen.getmaxyx()
+        return rows, cols
+
+    def safe_addstr(self, y, x, text, attr=0):
+        rows, cols = self.size()
+        if y < 0 or y >= rows or x >= cols:
+            return
+        try:
+            self.screen.addstr(y, max(0, x), text[: max(0, cols - x - 1)], attr)
+        except curses.error:
+            pass
+
+    def center(self, y, text, attr=0):
+        rows, cols = self.size()
+        self.safe_addstr(y, max(0, (cols - len(text)) // 2), text, attr)
+
+    def draw_logo(self, start_y=1, pair=1):
+        rows, cols = self.size()
+        width = max(len(line) for line in self.logo)
+        if cols < width + 2 or rows < len(self.logo) + 8:
+            self.center(start_y, "F o a m y O S", self.attr(1, True))
+            return start_y + 2
+        colors = [1, 1, 2, 2, 3, 3, 3, 1, 1, 2, 2]
+        for index, line in enumerate(self.logo):
+            self.safe_addstr(
+                start_y + index,
+                max(0, (cols - width) // 2),
+                line,
+                self.attr(colors[index % len(colors)], True),
+            )
+        return start_y + len(self.logo) + 1
+
+    def message(self, title, lines, color=1, wait=True):
+        self.screen.erase()
+        y = 1
+        self.center(y, title, self.attr(color, True))
+        y += 2
+        for line in lines:
+            self.center(y, line, self.attr(7))
+            y += 1
+        if wait:
+            self.center(self.size()[0] - 2, "Press Enter to continue", self.attr(2))
+            self.screen.refresh()
+            self.wait_key()
+
+    def wait_key(self):
+        while True:
+            key = self.screen.get_wch()
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                return
+
+    def prompt(self, title, label, default="", secret=False, hint=""):
+        rows, cols = self.size()
+        value = ""
+        y = max(2, rows // 2 - 2)
+        while True:
+            self.screen.erase()
+            self.center(y - 2, title, self.attr(1, True))
+            if hint:
+                self.center(y - 1, hint, self.attr(2))
+            self.center(y, label, self.attr(7))
+            shown = "*" * len(value) if secret else value
+            field = f"[ {shown or default} ]"
+            self.center(y + 1, field, self.attr(4, True))
+            self.center(y + 3, "Enter = accept   Esc = cancel", self.attr(2))
+            self.screen.refresh()
+            key = self.screen.get_wch()
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                result = value or default
+                if result:
+                    return result
+                continue
+            if key in ("\x1b",):
+                return ""
+            if key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                value = value[:-1]
+                continue
+            if isinstance(key, str) and key.isprintable():
+                if len(value) < 64:
+                    value += key
+
+    def confirm(self, title, lines, default=True, color=5):
+        self.screen.erase()
+        y = 2
+        self.center(y, title, self.attr(color, True))
+        y += 2
+        for line in lines:
+            self.center(y, line, self.attr(7))
+            y += 1
+        prompt = "Continue? [Y/n] " if default else "Continue? [y/N] "
+        self.center(y + 1, prompt, self.attr(1, True))
+        self.screen.refresh()
+        while True:
+            key = self.screen.get_wch()
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                return default
+            if isinstance(key, str):
+                if key.lower() == "y":
+                    return True
+                if key.lower() == "n":
+                    return False
+                if key == "\x1b":
+                    return False
+
+    # -------------------------------------------------------------- stages --
+    def ensure_privileges(self):
+        if os.geteuid() == 0:
+            return
+        probe = subprocess.run(
+            ["sudo", "-n", "true"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        if probe.returncode == 0:
+            return
+        password = self.prompt(
+            "Administrator access",
+            "Enter your administrator password:",
+            secret=True,
+            hint="Needed to write the disk and install the bootloader.",
+        )
+        if not password:
+            raise InstallError("Administrator access is required to install FoamyOS.")
+        proc = subprocess.run(
+            ["sudo", "-S", "-v"],
+            input=password + "\n",
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        if proc.returncode != 0:
+            raise InstallError("Incorrect administrator password.")
+
+    def splash(self):
+        rows, cols = self.size()
+        self.screen.erase()
+        y = self.draw_logo(1)
+        self.center(y + 1, f"FoamyOS Installer  •  {VERSION}", self.attr(3, True))
+        self.center(y + 3, "This will install FoamyOS onto a disk.", self.attr(7))
+        self.center(y + 4, "The selected disk will be completely erased.", self.attr(6, True))
+        self.center(rows - 5, "Do you want to install FoamyOS?", self.attr(5, True))
+        self.center(rows - 3, "Press Y to begin, or N to leave.", self.attr(2))
+        self.screen.refresh()
+        while True:
+            key = self.screen.get_wch()
+            if key in ("\n", "\r", curses.KEY_ENTER):
+                return True
+            if isinstance(key, str):
+                if key.lower() == "y":
+                    return True
+                if key.lower() in ("n", "\x1b"):
+                    return False
+
+    def detect_disks(self):
+        self.live_disk = None
+        self.root_disk = None
+        for mount in ("/run/live/medium", "/lib/live/mount/medium"):
+            try:
+                source = run_capture(["findmnt", "-n", "-o", "SOURCE", mount])
+            except OSError:
+                source = ""
+            if source.startswith("/dev/"):
+                self.live_disk = parent_disk(source)
+                break
+        if not self.live_disk:
+            # Fallback for different live-boot layouts.
+            try:
+                with open("/proc/mounts", "r", encoding="utf-8") as handle:
+                    for line in handle:
+                        fields = line.split()
+                        if len(fields) < 3:
+                            continue
+                        source, target, fstype = fields[0], fields[1], fields[2]
+                        if not source.startswith("/dev/"):
+                            continue
+                        if target.startswith(("/run/live", "/lib/live")) or (
+                            fstype in ("iso9660", "udf") and "/live" in target
+                        ):
+                            self.live_disk = parent_disk(source)
+                            break
+            except OSError:
+                pass
+        root_source = run_capture(["findmnt", "-n", "-o", "SOURCE", "/"])
+        if root_source.startswith("/dev/"):
+            self.root_disk = parent_disk(root_source)
+        elif root_source.startswith("overlay"):
+            self.root_disk = None
+
+    def unmount_disk_partitions(self, disk):
+        """Unmount anything on the target disk before rewriting its table."""
+        try:
+            output = subprocess.check_output(
+                ["lsblk", "-ln", "-o", "NAME,MOUNTPOINT", disk],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            return
+        for line in output.splitlines():
+            fields = line.split(None, 1)
+            if len(fields) != 2:
+                continue
+            name, mountpoint = fields[0], fields[1].strip()
+            device = name if name.startswith("/dev/") else "/dev/" + name
+            if mountpoint == "[SWAP]":
+                run_quiet(["swapoff", device], check=False)
+            elif mountpoint:
+                run_quiet(["umount", "-R", device], check=False)
+
+    def select_disk(self):
+        self.detect_disks()
+        try:
+            output = subprocess.check_output(
+                ["lsblk", "-dpno", "NAME,SIZE,TYPE,MODEL"],
+                text=True,
+                stderr=subprocess.DEVNULL,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            raise InstallError("Could not list disks (lsblk failed).")
+
+        disks = []
+        for line in output.splitlines():
+            parts = line.split(None, 3)
+            if len(parts) < 3:
+                continue
+            name, size, kind = parts[0], parts[1], parts[2]
+            model = parts[3].strip() if len(parts) > 3 else ""
+            if kind != "disk" or re.match(r"^/dev/(loop|zram|ram|sr)", name):
+                continue
+            disks.append({"name": name, "size": size, "model": model})
+
+        if not disks:
+            raise InstallError("No installable disks were found.")
+
+        while True:
+            self.screen.erase()
+            rows, cols = self.size()
+            self.center(1, "Choose the disk to install FoamyOS on", self.attr(1, True))
+            self.center(3, "ALL DATA on the selected disk will be erased.", self.attr(6, True))
+            y = 5
+            for index, disk in enumerate(disks, 1):
+                note = ""
+                if disk["name"] == self.live_disk:
+                    note = "  [LIVE USB - cannot select]"
+                elif disk["name"] == self.root_disk:
+                    note = "  [running system - cannot select]"
+                label = f"{index}.  {disk['name']:<12} {disk['size']:>7}  {disk['model']}{note}"
+                self.safe_addstr(y, 3, label[: cols - 4], self.attr(2 if note else 4))
+                y += 1
+            self.center(rows - 4, "Enter a disk number, or press Q to quit.", self.attr(7))
+            self.screen.refresh()
+            key = self.screen.get_wch()
+            if not isinstance(key, str):
+                continue
+            if key.lower() == "q" or key == "\x1b":
+                return False
+            if key.isdigit():
+                index = int(key)
+                if 1 <= index <= len(disks):
+                    disk = disks[index - 1]
+                    if disk["name"] in (self.live_disk, self.root_disk):
+                        self.message(
+                            "Not allowed",
+                            [f"{disk['name']} is in use by the running system."],
+                            color=6,
+                        )
+                        continue
+                    if parse_size_gb(disk["size"]) < 6:
+                        self.message(
+                            "Disk is small",
+                            [
+                                f"{disk['name']} is only {disk['size']}.",
+                                "FoamyOS needs at least 6 GB.",
+                            ],
+                            color=6,
+                        )
+                        continue
+                    self.disk = disk["name"]
+                    self.disk_size = disk["size"]
+                    ok = self.confirm(
+                        "Erase this disk?",
+                        [
+                            f"Disk: {disk['name']}  ({disk['size']})",
+                            f"Model: {disk['model'] or 'unknown'}",
+                            "",
+                            "This writes a new partition table and formats the disk.",
+                            "There is no undo.",
+                        ],
+                        default=False,
+                        color=6,
+                    )
+                    if not ok:
+                        continue
+                    guard = self.prompt(
+                        "Final confirmation",
+                        f"Type ERASE to erase {disk['name']}:",
+                        hint="This is the point of no return.",
+                    )
+                    if guard.strip().upper() == "ERASE":
+                        return True
+                    self.message("Cancelled", ["The disk was not changed."], color=5)
+            if not isinstance(key, str):
+                continue
+
+    def ask_details(self):
+        self.hostname = self.prompt(
+            "Computer name",
+            "Hostname:",
+            default="foamyos",
+            hint="Shown on the network. Letters, numbers and dashes.",
+        ).strip()
+        if not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]{0,62}$", self.hostname):
+            self.hostname = "foamyos"
+
+        while True:
+            username = self.prompt(
+                "Your account",
+                "Username:",
+                default="foamy",
+                hint="Lowercase letters, numbers, dash or underscore.",
+            ).strip()
+            if not re.match(r"^[a-z_][a-z0-9_-]{0,31}$", username):
+                self.message("Invalid username", ["Use lowercase letters or numbers."], color=6)
+                continue
+            if username in ("root", "nobody", "daemon"):
+                self.message("Reserved username", ["Please choose another name."], color=6)
+                continue
+            if username != "foamy" and subprocess.run(
+                ["getent", "passwd", username],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode == 0:
+                self.message("Username already exists", ["Please choose another name."], color=6)
+                continue
+            self.username = username
+            break
+
+        while True:
+            password = self.prompt(
+                "Your password",
+                "Password:",
+                secret=True,
+                hint="At least 4 characters. Used for login and sudo.",
+            )
+            if len(password) < 4:
+                self.message("Password too short", ["Use at least 4 characters."], color=6)
+                continue
+            if ":" in password or "\n" in password:
+                self.message("Invalid password", ["Please do not use a colon."], color=6)
+                continue
+            again = self.prompt(
+                "Your password",
+                "Confirm password:",
+                secret=True,
+            )
+            if password != again:
+                self.message("Passwords do not match", ["Please try again."], color=6)
+                continue
+            self.password = password
+            break
+
+    def summary(self):
+        return self.confirm(
+            "Ready to install",
+            [
+                f"Disk:        {self.disk}  ({self.disk_size})",
+                f"Hostname:    {self.hostname}",
+                f"Username:    {self.username}",
+                "Filesystem:  ext4",
+                "Bootloader:  GRUB (legacy BIOS)",
+                "",
+                "FoamyOS will be copied to the disk, then the system",
+                "will reboot into your new desktop.",
+            ],
+            default=True,
+            color=5,
+        )
+
+    # ------------------------------------------------------------ progress --
+    def progress_draw(self, description, sink, started):
+        self.screen.erase()
+        rows, cols = self.size()
+        self.center(1, "Installing FoamyOS", self.attr(1, True))
+        elapsed = int(time.time() - started)
+        spin = SPINNER[int(time.time() * 10) % len(SPINNER)]
+        self.safe_addstr(3, 2, f"{spin}  {description}", self.attr(4, True))
+        self.safe_addstr(3, max(4, cols - 12), f"{elapsed:>4}s", self.attr(2))
+        top = 5
+        height = max(4, rows - top - 3)
+        for offset in range(height):
+            self.safe_addstr(top + offset, 2, " " * (cols - 4), self.attr(7))
+        visible = sink[-min(MAX_LOG_LINES, height):]
+        for offset, line in enumerate(visible):
+            self.safe_addstr(top + offset, 4, line[: cols - 6], self.attr(2))
+        self.center(rows - 2, "Working… please do not remove the USB drive.", self.attr(5))
+        self.screen.refresh()
+
+    def run_step(self, description, cmd=None, action=None, input_text=None, check=True):
+        started = time.time()
+        sink = []
+        self.progress_draw(description, sink, started)
+
+        if action is not None:
+            try:
+                action()
+            except Exception as exc:  # noqa: BLE001 - surfaced to the user
+                if check:
+                    raise InstallError(str(exc))
+            return
+
+        full = root_prefix() + cmd
+        proc = subprocess.Popen(
+            full,
+            stdin=subprocess.PIPE if input_text is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+        )
+        if input_text is not None:
+            try:
+                proc.stdin.write(input_text.encode())
+                proc.stdin.close()
+            except OSError:
+                pass
+
+        def reader(stream):
+            buffer = b""
+            while True:
+                chunk = os.read(stream.fileno(), 4096)
+                if not chunk:
+                    break
+                buffer += chunk
+                while True:
+                    positions = [pos for pos in (buffer.find(b"\n"), buffer.find(b"\r")) if pos != -1]
+                    if not positions:
+                        break
+                    index = min(positions)
+                    line = buffer[:index].decode("utf-8", "replace").strip()
+                    buffer = buffer[index + 1:]
+                    if line:
+                        sink.append(line)
+                        if len(sink) > 4000:
+                            del sink[:2000]
+            if buffer.strip():
+                sink.append(buffer.decode("utf-8", "replace").strip())
+
+        thread = threading.Thread(target=reader, args=(proc.stdout,), daemon=True)
+        thread.start()
+        while proc.poll() is None:
+            self.progress_draw(description, sink, started)
+            time.sleep(0.12)
+        thread.join(timeout=2.0)
+        self.progress_draw(description, sink, started)
+
+        self.log.append(f"$ {' '.join(cmd)}")
+        self.log.extend(sink[-40:])
+        if proc.returncode != 0 and check:
+            raise InstallError(
+                f"{description} failed.\n\n" + "\n".join(sink[-MAX_LOG_LINES:])
+                or f"{description} failed."
+            )
+
+    def write_target(self, path, content, mode=None):
+        full = TARGET + path
+        run_quiet(["tee", full], input_text=content)
+        if mode:
+            run_quiet(["chmod", mode, full])
+
+    def read_target(self, path):
+        return run_quiet(["cat", TARGET + path]).stdout
+
+    # --------------------------------------------------------------- install --
+    def install(self):
+        disk = self.disk
+        part = partition_path(disk)
+        self.run_step(
+            "Unmounting anything on the target disk",
+            action=lambda: self.unmount_disk_partitions(disk),
+        )
+        run_quiet(["umount", "-R", TARGET], check=False)
+
+        self.run_step("Creating a new partition table", ["parted", "-s", disk, "mklabel", "msdos"])
+        self.run_step(
+            "Creating the root partition",
+            ["parted", "-s", disk, "mkpart", "primary", "ext4", "1MiB", "100%"],
+        )
+        self.run_step(
+            "Marking the partition bootable",
+            ["parted", "-s", disk, "set", "1", "boot", "on"],
+        )
+        self.run_step("Re-reading the partition table", ["partprobe", disk], check=False)
+        self.run_step("Waiting for the disk", ["udevadm", "settle"], check=False)
+
+        for _ in range(40):
+            if os.path.exists(part):
+                break
+            time.sleep(0.25)
+        if not os.path.exists(part):
+            raise InstallError(f"The new partition {part} did not appear.")
+
+        self.run_step("Formatting the root filesystem (ext4)", ["mkfs.ext4", "-F", "-L", "FoamyOS", part])
+        self.run_step("Mounting the new system", ["mount", part, TARGET])
+        for directory in ("proc", "sys", "dev", "dev/pts", "run", "tmp", "media", "mnt", "home", "root"):
+            run_quiet(["mkdir", "-p", TARGET + "/" + directory])
+
+        rsync = [
+            "rsync", "-aAXH", "--no-inc-recursive", "--info=progress2",
+            "--exclude=/proc/*", "--exclude=/sys/*", "--exclude=/dev/*",
+            "--exclude=/run/*", "--exclude=/tmp/*", "--exclude=/mnt/*",
+            "--exclude=/media/*", "--exclude=/live/*", "--exclude=/cdrom/*",
+            "--exclude=/lost+found", "--exclude=/var/lib/live/*",
+            "--exclude=/home/*", "--exclude=/root/.cache/*",
+            "--exclude=/var/cache/apt/archives/*.deb", "--exclude=/var/cache/*",
+            "--exclude=/var/log/*", "--exclude=/boot/initrd.img*",
+            "--exclude=/swapfile", "--exclude=/etc/mtab", "/", TARGET + "/",
+        ]
+        self.run_step("Copying FoamyOS to the disk (this takes a few minutes)", rsync)
+
+        self.run_step("Preparing the new system", action=lambda: self._prepare_target(part))
+
+    def _prepare_target(self, part):
+        for source, destination, fstype in (
+            ("/dev", TARGET + "/dev", "bind"),
+            ("/dev/pts", TARGET + "/dev/pts", "bind"),
+            ("/proc", TARGET + "/proc", "proc"),
+            ("/sys", TARGET + "/sys", "sysfs"),
+        ):
+            if fstype == "bind":
+                command = ["mount", "--bind", source, destination]
+            else:
+                command = ["mount", "-t", fstype, source, destination]
+            run_quiet(command, check=False)
+
+        uuid = run_quiet(["blkid", "-s", "UUID", "-o", "value", part]).stdout.strip()
+        fstab = (
+            "# /etc/fstab: FoamyOS\n"
+            f"UUID={uuid} / ext4 defaults,noatime,errors=remount-ro 0 1\n"
+            "tmpfs /tmp tmpfs defaults,nosuid,nodev 0 0\n"
+        )
+        self.write_target("/etc/fstab", fstab)
+        self.write_target("/etc/hostname", self.hostname + "\n")
+        self.write_target(
+            "/etc/hosts",
+            "127.0.0.1\tlocalhost\n"
+            "127.0.1.1\t" + self.hostname + "\n"
+            "\n"
+            "::1\tlocalhost ip6-localhost ip6-loopback\n"
+            "ff02::1\tip6-allnodes\n"
+            "ff02::2\tip6-allrouters\n",
+        )
+        self.write_target(
+            "/etc/default/grub",
+            'GRUB_DEFAULT=0\n'
+            'GRUB_TIMEOUT=3\n'
+            'GRUB_DISTRIBUTOR="FoamyOS"\n'
+            'GRUB_CMDLINE_LINUX_DEFAULT="quiet splash"\n'
+            'GRUB_CMDLINE_LINUX=""\n'
+            'GRUB_DISABLE_OS_PROBER=true\n',
+        )
+
+        # Remove live-only passwordless sudo and create the chosen account.
+        run_quiet(["rm", "-f", TARGET + "/etc/sudoers.d/foamyos-live"], check=False)
+        desired_groups = [
+            "sudo", "adm", "dialout", "cdrom", "floppy", "audio",
+            "dip", "video", "plugdev", "netdev",
+        ]
+        groups = ",".join(
+            name for name in desired_groups
+            if subprocess.run(
+                ["chroot", TARGET, "getent", "group", name],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            ).returncode == 0
+        )
+        if self.username == "foamy":
+            if groups:
+                run_quiet(["chroot", TARGET, "usermod", "-s", "/bin/bash", "-aG", groups, "foamy"], check=False)
+            else:
+                run_quiet(["chroot", TARGET, "usermod", "-s", "/bin/bash", "foamy"], check=False)
+            run_quiet(["chroot", TARGET, "mkdir", "-p", "/home/foamy"], check=False)
+            run_quiet(["chroot", TARGET, "cp", "-a", "/etc/skel/.", "/home/foamy/"], check=False)
+        else:
+            run_quiet(["chroot", TARGET, "userdel", "-r", "foamy"], check=False)
+            command = ["chroot", TARGET, "useradd", "-m", "-U", "-s", "/bin/bash"]
+            if groups:
+                command += ["-G", groups]
+            command.append(self.username)
+            run_quiet(command)
+        run_quiet(["chroot", TARGET, "chpasswd"], input_text=f"{self.username}:{self.password}\n")
+        run_quiet(["chroot", TARGET, "chown", "-R", f"{self.username}:{self.username}",
+                   f"/home/{self.username}"], check=False)
+        run_quiet(["chroot", TARGET, "passwd", "-l", "root"], check=False)
+
+        # A new machine must get its own systemd/dbus machine id on first boot.
+        run_quiet(["chroot", TARGET, "sh", "-c", ": > /etc/machine-id"], check=False)
+        run_quiet(["chroot", TARGET, "rm", "-f", "/var/lib/dbus/machine-id"], check=False)
+        run_quiet(
+            ["chroot", TARGET, "ln", "-s", "/etc/machine-id", "/var/lib/dbus/machine-id"],
+            check=False,
+        )
+
+        # Strip the live-boot/live-config machinery from the installed system.
+        # It exists only to boot the ISO and would otherwise be baked into the
+        # target initramfs.
+        self.run_step(
+            "Removing live-only packages",
+            [
+                "chroot", TARGET, "env", "DEBIAN_FRONTEND=noninteractive",
+                "apt-get", "purge", "-y",
+                "live-boot", "live-boot-initramfs-tools",
+                "live-config", "live-config-systemd",
+            ],
+            check=False,
+        )
+
+        # GDM should log into the new account.
+        custom = self.read_target("/etc/gdm3/custom.conf")
+        if re.search(r"^AutomaticLogin=", custom, flags=re.MULTILINE):
+            custom = re.sub(
+                r"^AutomaticLogin=.*$",
+                f"AutomaticLogin={self.username}",
+                custom,
+                flags=re.MULTILINE,
+            )
+        elif "[daemon]" in custom:
+            custom = custom.replace(
+                "[daemon]",
+                f"[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin={self.username}",
+                1,
+            )
+        else:
+            custom += f"\n[daemon]\nAutomaticLoginEnable=true\nAutomaticLogin={self.username}\n"
+        if re.search(r"^AutomaticLoginEnable=", custom, flags=re.MULTILINE):
+            custom = re.sub(
+                r"^AutomaticLoginEnable=.*$",
+                "AutomaticLoginEnable=true",
+                custom,
+                flags=re.MULTILINE,
+            )
+        self.write_target("/etc/gdm3/custom.conf", custom)
+
+        # A marker so the first-login tour knows this is a fresh install.
+        run_quiet(["chroot", TARGET, "mkdir", "-p", f"/home/{self.username}/.config/foamyos"], check=False)
+        run_quiet(["chroot", TARGET, "chown", "-R", f"{self.username}:{self.username}",
+                   f"/home/{self.username}/.config"], check=False)
+
+    def finish_install(self):
+        self.run_step(
+            "Building the initramfs (boot splash and Wi-Fi firmware)",
+            ["chroot", TARGET, "update-initramfs", "-u", "-k", "all"],
+        )
+        self.run_step(
+            "Installing the GRUB bootloader",
+            ["chroot", TARGET, "grub-install", "--target=i386-pc", "--recheck", "--no-floppy", self.disk],
+        )
+        self.run_step("Writing the boot menu", ["chroot", TARGET, "update-grub"])
+        self.run_step("Syncing data to the disk", ["sync"])
+        self.run_step("Unmounting the new system", ["umount", "-R", TARGET], check=False)
+        run_quiet(["umount", "-R", TARGET], check=False)
+
+    # ------------------------------------------------------------ celebrate --
+    def celebrate(self):
+        curses.endwin()
+        print("\n" + "=" * 60)
+        print("  FoamyOS installation finished successfully.")
+        print("=" * 60 + "\n")
+        try:
+            subprocess.run(["/usr/local/bin/foamyos-celebrate"], check=False)
+        except OSError:
+            print("✨ Welcome to FoamyOS! ✨")
+        print()
+        print("Remove the installation USB drive, then press Enter to reboot into FoamyOS.")
+        try:
+            input()
+        except EOFError:
+            pass
+        print("Rebooting…")
+        subprocess.run(root_prefix() + ["systemctl", "reboot"], check=False)
+
+    # ----------------------------------------------------------------- main --
+    def run(self):
+        self.setup()
+        if not self.splash():
+            curses.endwin()
+            print("Installation cancelled.")
+            return 0
+        self.ensure_privileges()
+        if not self.select_disk():
+            curses.endwin()
+            print("Installation cancelled.")
+            return 0
+        self.ask_details()
+        if not self.summary():
+            curses.endwin()
+            print("Installation cancelled.")
+            return 0
+        try:
+            self.install()
+            self.finish_install()
+        except InstallError as exc:
+            self.message("Installation failed", str(exc).splitlines()[:12], color=6)
+            try:
+                run_quiet(["umount", "-R", TARGET], check=False)
+            except InstallError:
+                pass
+            curses.endwin()
+            print("\nInstallation failed. See the log at", LOG_PATH)
+            print(exc)
+            return 1
+        except KeyboardInterrupt:
+            curses.endwin()
+            print("\nInstallation cancelled.")
+            return 130
+
+        try:
+            run_quiet(["tee", LOG_PATH], input_text="\n".join(self.log) + "\n", check=False)
+        except Exception:
+            pass
+        self.celebrate()
+        return 0
+
+
+def main():
+    try:
+        return curses.wrapper(lambda screen: Installer(screen).run())
+    except InstallError as exc:
+        print(f"FoamyOS installer: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

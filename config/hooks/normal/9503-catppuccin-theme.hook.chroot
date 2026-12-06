@@ -1,0 +1,36 @@
+#!/bin/bash
+# Install Catppuccin/FoamyOS themes from files vendored in includes.chroot.
+# No network access required.
+
+set -e
+
+# GTK theme
+if [ -d /usr/share/themes/catppuccin-mocha-blue-standard+default ]; then
+    echo "GTK theme present"
+fi
+
+# Icon theme (Catppuccin-SE, vendored)
+if [ -d /usr/share/icons/Catppuccin-SE ]; then
+    gtk-update-icon-cache -f /usr/share/icons/Catppuccin-SE >/dev/null 2>&1 || true
+fi
+
+# Cursor theme
+if [ -d /usr/share/icons/catppuccin-mocha-dark-cursors ]; then
+    echo "Cursor theme present"
+fi
+
+# btop++ theme - set FoamyOS as default
+if [ -f /usr/share/btop/themes/foamyos.theme ]; then
+    mkdir -p /etc/skel/.config/btop
+    cp /usr/share/btop/themes/foamyos.theme /etc/skel/.config/btop/theme.theme
+    # Also create system-wide default
+    mkdir -p /etc/btop
+    cp /usr/share/btop/themes/foamyos.theme /etc/btop/theme.theme
+fi
+
+# Ensure gsettings schema cache picks up any vendor overrides
+glib-compile-schemas /usr/share/glib-2.0/schemas || true
+
+# Update icon cache for hicolor
+update-icon-caches /usr/share/icons/hicolor >/dev/null 2>&1 || true
+exit 0

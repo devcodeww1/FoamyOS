@@ -1,0 +1,6 @@
+#!/bin/bash
+# Reserved for optional tool installs (starship/fastfetch/atuin). Disabled by
+# default to keep the ISO small and deterministic.
+
+set -e
+exit 0

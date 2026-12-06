@@ -1,0 +1,15 @@
+label live
+	menu label ^Start FoamyOS 26.3 "Owl"
+	menu default
+	kernel /live/vmlinuz
+	append initrd=/live/initrd.img boot=live components quiet splash nowatchdog nmi_watchdog=0 noresume loglevel=3 udev.log_level=3 rd.udev.log_level=3 random.trust_cpu=on systemd.show_status=auto vt.global_cursor_default=0 zswap.enabled=0 username=foamy hostname=foamyos locales=en_US.UTF-8 keyboard-layouts=us --
+
+label live-failsafe
+	menu label Start FoamyOS (^safe graphics)
+	kernel /live/vmlinuz
+	append initrd=/live/initrd.img boot=live components quiet splash nomodeset nowatchdog nmi_watchdog=0 noresume loglevel=3 username=foamy hostname=foamyos locales=en_US.UTF-8 keyboard-layouts=us --
+
+label live-persist
+	menu label Start FoamyOS (^persistence)
+	kernel /live/vmlinuz
+	append initrd=/live/initrd.img boot=live components quiet splash nowatchdog nmi_watchdog=0 noresume loglevel=3 udev.log_level=3 rd.udev.log_level=3 random.trust_cpu=on systemd.show_status=auto vt.global_cursor_default=0 zswap.enabled=0 persistence persistence-label=FOAMY-PERSIST persistence-storage=filesystem persistence-method=overlay username=foamy hostname=foamyos locales=en_US.UTF-8 keyboard-layouts=us --

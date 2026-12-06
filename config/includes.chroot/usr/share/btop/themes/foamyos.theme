@@ -1,0 +1,89 @@
+# FoamyOS btop++ theme
+# Dark, muted palette matched to the FoamyOS desktop.
+
+# Main background - deep crust for that terminal feel
+theme[main_bg]="#070709"
+
+# Main text color - soft and readable
+theme[main_fg]="#ece6da"
+
+# Title color for boxes - muted sapphire
+theme[title]="#94a09d"
+
+# Highlight color for keyboard shortcuts - soft yellow
+theme[hi_fg]="#c9b47a"
+
+# Background color of selected item in processes box
+theme[selected_bg]="#1d1d22"
+
+# Foreground color of selected item in processes box
+theme[selected_fg]="#c9b47a"
+
+# Color of inactive/disabled text
+theme[inactive_fg]="#5f5f68"
+
+# Color of text appearing on top of graphs
+theme[graph_text]="#3a3a43"
+
+# Misc colors for processes box including mini cpu graphs, details memory graph and details status text
+theme[proc_misc]="#8fa39f"
+
+# Cpu box outline color - muted blue
+theme[cpu_box]="#a7b0ac"
+
+# Memory/disks box outline color - muted green
+theme[mem_box]="#8d9d7a"
+
+# Net up/down box outline color - muted pink
+theme[net_box]="#c7a49a"
+
+# Processes box outline color - muted peach
+theme[proc_box]="#c59a6b"
+
+# Box divider line and small boxes line color
+theme[div_line]="#2a2a31"
+
+# Temperature graph colors - green → yellow → red (classic thermal)
+theme[temp_start]="#8d9d7a"
+theme[temp_mid]="#c9b47a"
+theme[temp_end]="#b56b63"
+
+# CPU graph colors - green → yellow → red (load intensity)
+theme[cpu_start]="#8d9d7a"
+theme[cpu_mid]="#c9b47a"
+theme[cpu_end]="#b56b63"
+
+# Mem/Disk free meter - blue → cyan → soft cyan
+theme[free_start]="#94a09d"
+theme[free_mid]="#8fa39f"
+theme[free_end]="#7f9a90"
+
+# Mem/Disk cached meter - sapphire → blue → lavender
+theme[cached_start]="#94a09d"
+theme[cached_mid]="#a7b0ac"
+theme[cached_end]="#c9bfae"
+
+# Mem/Disk available meter - peach → yellow → green
+theme[available_start]="#c59a6b"
+theme[available_mid]="#c9b47a"
+theme[available_end]="#8d9d7a"
+
+# Mem/Disk used meter - teal → sky → blue (inverse of free)
+theme[used_start]="#7f9a90"
+theme[used_mid]="#8fa39f"
+theme[used_end]="#a7b0ac"
+
+# Download graph colors - cyan → blue → mauve
+theme[download_start]="#8fa39f"
+theme[download_mid]="#a7b0ac"
+theme[download_end]="#b29a86"
+
+# Upload graph colors - pink → flamingo → rosewater
+theme[upload_start]="#c7a49a"
+theme[upload_mid]="#d8c6b2"
+theme[upload_end]="#e6d6c4"
+
+# Process list graph colors - green → yellow → red
+theme[process_start]="#8d9d7a"
+theme[process_mid]="#c9b47a"
+theme[process_end]="#b56b63"

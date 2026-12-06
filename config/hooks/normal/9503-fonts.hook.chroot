@@ -1,0 +1,27 @@
+#!/bin/bash
+# Install the vendored Nerd Font and refresh the font cache.
+#
+# lsd's fancy icon theme uses Material Design plane-15 glyphs for the standard
+# Pictures, Music and Downloads home folders.  Plain "JetBrains Mono" does not
+# contain those codepoints, which is why only those three icons appeared as
+# tofu/emoji fallbacks.  JetBrainsMono Nerd Font Mono contains all of them.
+
+set -e
+
+FONT_DIR=/usr/share/fonts/truetype/foamyos-nerd
+
+if [ ! -d "$FONT_DIR" ] || ! ls "$FONT_DIR"/*.ttf >/dev/null 2>&1; then
+    echo "ERROR: vendored Nerd Font is missing from $FONT_DIR" >&2
+    exit 1
+fi
+
+chmod 0644 "$FONT_DIR"/*.ttf
+fc-cache -f "$FONT_DIR" >/dev/null 2>&1 || fc-cache -f >/dev/null 2>&1 || true
+
+if ! fc-list 2>/dev/null | grep -qi "JetBrainsMono Nerd Font Mono"; then
+    echo "ERROR: fontconfig cannot see JetBrainsMono Nerd Font Mono" >&2
+    exit 1
+fi
+
+echo "Nerd Font installed and registered"
+exit 0

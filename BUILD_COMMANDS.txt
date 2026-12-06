@@ -1,0 +1,41 @@
+# FoamyOS Build Commands
+# Run these in order from the foamyos directory:
+
+cd /home/micro-mic/Desktop/projects/[it_is_here]/code\ editor/foamyos
+
+# 1. Install build dependencies (run once)
+sudo apt update && sudo apt install -y \
+    live-build \
+    debootstrap \
+    squashfs-tools \
+    xorriso \
+    isolinux \
+    syslinux-common \
+    grub-pc-bin \
+    grub-efi-amd64-bin \
+    mtools \
+    dosfstools \
+    qemu-system-x86 \
+    qemu-utils \
+    ovmf \
+    git \
+    rsync \
+    wget \
+    curl
+
+# 2. Configure live-build (creates config/ directory structure)
+lb config
+
+# 3. Build the ISO (takes 10-30 minutes, requires root)
+sudo lb build
+
+# 4. Test in QEMU
+./run.sh
+
+# 5. Test with persistence
+./run.sh -p
+
+# Alternative: Clean and rebuild
+sudo lb clean --purge
+lb config
+sudo lb build

@@ -1,0 +1,8 @@
+#!/bin/bash
+# Reserved for optional extra packages. Do not install Brave/Starship/Fastfetch
+# unless explicitly requested.
+
+set -e
+apt-get clean
+rm -rf /var/lib/apt/lists/* /tmp/* /var/tmp/*
+exit 0

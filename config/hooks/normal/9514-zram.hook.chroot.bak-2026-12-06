@@ -1,0 +1,12 @@
+#!/bin/bash
+# Enable systemd-zram-generator for compressed RAM swap.
+# This improves perceived performance on live systems with limited RAM by
+# creating swap devices in zram (compressed RAM) rather than on disk.
+
+set -e
+
+# Enable and start the zram generator
+systemctl enable systemd-zram-generator.service >/dev/null 2>&1 || true
+systemctl start systemd-zram-generator.service >/dev/null 2>&1 || true
+
+exit 0

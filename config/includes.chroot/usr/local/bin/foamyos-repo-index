@@ -1,0 +1,17 @@
+#!/bin/sh
+# Rebuild the FoamyOS local flat APT repository index.
+# Drop .deb files into /opt/foamyos/repo first, then run this as root.
+set -e
+cd /opt/foamyos/repo
+if command -v apt-ftparchive >/dev/null 2>&1; then
+    apt-ftparchive packages . > Packages
+elif command -v dpkg-scanpackages >/dev/null 2>&1; then
+    dpkg-scanpackages -m . /dev/null > Packages
+else
+    : > Packages
+fi
+gzip -9c Packages > Packages.gz
+if command -v apt-ftparchive >/dev/null 2>&1; then
+    apt-ftparchive release . > Release
+fi
+echo "FoamyOS repository index rebuilt in /opt/foamyos/repo"

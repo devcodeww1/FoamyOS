@@ -1,0 +1,18 @@
+#!/bin/bash
+# Configure FoamyOS Plymouth boot splash.
+
+set -e
+
+THEME=/usr/share/plymouth/themes/foamyos/foamyos.plymouth
+if [ -f "$THEME" ]; then
+    update-alternatives --install \
+        /usr/share/plymouth/themes/default.plymouth default.plymouth \
+        "$THEME" 200 || true
+    update-alternatives --set default.plymouth "$THEME" || true
+    if command -v plymouth-set-default-theme >/dev/null 2>&1; then
+        plymouth-set-default-theme foamyos || true
+    fi
+    # update-initramfs -u is run once by 07-foamyos-branding after all branding.
+fi
+
+exit 0

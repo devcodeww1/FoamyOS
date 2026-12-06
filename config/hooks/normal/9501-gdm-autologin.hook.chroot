@@ -1,0 +1,52 @@
+#!/bin/bash
+# Configure live user and GDM auto-login for FoamyOS (Debian live-boot)
+
+set -e
+
+# Create foamy user (create groups if the minimal base lacks them)
+for group in sudo adm dialout cdrom floppy audio dip video plugdev netdev; do
+    getent group "$group" >/dev/null 2>&1 || groupadd "$group"
+done
+
+if ! id foamy >/dev/null 2>&1; then
+    useradd -m -s /usr/bin/fish -G sudo,adm,dialout,cdrom,floppy,audio,dip,video,plugdev,netdev foamy
+fi
+echo 'foamy:foamy' | chpasswd
+echo 'root:foamy' | chpasswd
+
+# Passwordless sudo for live convenience
+mkdir -p /etc/sudoers.d
+cat > /etc/sudoers.d/foamyos-live << 'EOF'
+foamy ALL=(ALL) NOPASSWD:ALL
+EOF
+chmod 0440 /etc/sudoers.d/foamyos-live
+
+# Configure GDM auto-login
+mkdir -p /etc/gdm3
+cat > /etc/gdm3/custom.conf << 'EOF'
+[daemon]
+AutomaticLoginEnable=true
+AutomaticLogin=foamy
+WaylandEnable=true
+
+[security]
+
+[xdmcp]
+
+[chooser]
+
+[debug]
+EOF
+
+# Live-boot: also preseed the live user name so live-config aligns.
+mkdir -p /etc/live/config.conf.d
+cat > /etc/live/config.conf.d/foamyos.conf << 'EOF'
+LIVE_USERNAME=foamy
+LIVE_USER_FULLNAME="FoamyOS Live"
+LIVE_HOSTNAME=foamyos
+EOF
+
+systemctl set-default graphical.target
+systemctl enable gdm3 || true
+
+chown -R foamy:foamy /home/foamy || true

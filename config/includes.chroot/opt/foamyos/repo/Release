@@ -1,0 +1,7 @@
+Origin: FoamyOS
+Label: FoamyOS
+Suite: trixie
+Codename: trixie
+Architectures: amd64
+Components: main
+Description: FoamyOS local package repository

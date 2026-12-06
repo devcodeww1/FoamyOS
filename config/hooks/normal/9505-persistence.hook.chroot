@@ -1,0 +1,397 @@
+#!/bin/bash
+# Configure Debian live-boot persistence (FOAMY-PERSIST) and install a safe
+# setup helper.
+#
+# The helper has to work from the running live session, where the USB medium
+# partition is mounted read-only. The kernel refuses a full partition-table
+# re-read (BLKRRPART) while a partition is mounted, so the old helper could
+# pick the wrong partition and silently leave an unformatted partition behind.
+# This version adds the new partition with partx(8), addresses the exact
+# partition number reported by parted(8), and refuses to format anything that
+# is mounted, holds the live system, or already has a filesystem.
+
+set -e
+
+cat > /usr/local/bin/setup-persistence << 'SETUP_EOF'
+#!/bin/bash
+# FoamyOS persistence setup for Debian live-boot.
+#
+# Usage:
+#   sudo setup-persistence [DISK|PARTITION] [--yes]
+#   sudo setup-persistence --repair [DISK|PARTITION]
+#   setup-persistence --status
+#
+# With no DISK, the USB disk that the live system booted from is used.
+# A new ext4 partition labelled FOAMY-PERSIST is created in the free space at
+# the end of the disk without resizing or erasing existing partitions. If a
+# partition labelled FOAMY-PERSIST (or the Debian default "persistence")
+# already exists, only its persistence.conf is refreshed.
+#
+# If a previous run created the partition but the kernel could not expose it
+# until reboot, run this command again (or with --repair): it detects the
+# unformatted partition and finishes the job instead of creating another one.
+
+set -u
+
+PERSIST_LABEL="FOAMY-PERSIST"
+PERSIST_LABELS="FOAMY-PERSIST persistence"
+CONF_LINE="/ union"
+MIN_SIZE=268435456   # 256 MiB, enough for a useful live overlay
+
+MODE="setup"
+ASSUME_YES=0
+DEV=""
+ORIG_ARGS="$*"
+
+for arg in "$@"; do
+    case "$arg" in
+        -y|--yes) ASSUME_YES=1 ;;
+        --status|--check) MODE="status" ;;
+        --repair) MODE="repair" ;;
+        -h|--help)
+            sed -n '2,20p' "$0"
+            exit 0
+            ;;
+        -*) echo "Unknown option: $arg" >&2; exit 2 ;;
+        *) DEV="$arg" ;;
+    esac
+done
+
+die() { echo "Error: $*" >&2; exit 1; }
+
+fs_type() { blkid -s TYPE -o value "$1" 2>/dev/null || true; }
+fs_label() { blkid -s LABEL -o value "$1" 2>/dev/null || true; }
+
+confirm() {
+    [ "$ASSUME_YES" -eq 1 ] && return 0
+    printf "%s [y/N] " "$1"
+    read -r reply
+    case "$reply" in
+        y|Y|yes|YES) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+is_mounted() {
+    [ -n "$(findmnt -rn -S "$1" -o TARGET 2>/dev/null || true)" ]
+}
+
+is_live_medium() {
+    local part="$1" d src
+    for d in /run/live/medium /run/live/findiso /run/live/fromiso; do
+        src=$(findmnt -rn -T "$d" -o SOURCE 2>/dev/null || true)
+        [ -n "$src" ] || continue
+        [ "$src" = "$part" ] && return 0
+    done
+    return 1
+}
+
+live_disk() {
+    local d src pk
+    for d in /run/live/medium /run/live/findiso /run/live/fromiso; do
+        src=$(findmnt -rn -T "$d" -o SOURCE 2>/dev/null || true)
+        [ -n "$src" ] || continue
+        case "$src" in /dev/loop*) continue ;; esac
+        [ -b "$src" ] || continue
+        pk=$(lsblk -dn -o PKNAME "$src" 2>/dev/null || true)
+        [ -n "$pk" ] && { echo "/dev/$pk"; return 0; }
+    done
+    lsblk -dn -o NAME,TRAN 2>/dev/null | awk '$2 == "usb" {print "/dev/" $1; exit}'
+}
+
+labeled_partition() {
+    local disk="$1" label part
+    for label in $PERSIST_LABELS; do
+        part=$(lsblk -ln -o PATH,LABEL "$disk" 2>/dev/null \
+            | awk -v l="$label" '$2 == l {print $1; exit}')
+        [ -n "$part" ] && { echo "$part"; return 0; }
+    done
+    return 1
+}
+
+# Unformatted, unmounted partitions large enough to hold persistence. Used to
+# recover from a previous run that created the partition but was interrupted
+# before mkfs.
+pending_partitions() {
+    local disk="$1" part size
+    for part in $(lsblk -ln -o PATH,TYPE "$disk" 2>/dev/null | awk '$2 == "part" {print $1}'); do
+        is_live_medium "$part" && continue
+        is_mounted "$part" && continue
+        [ -n "$(fs_type "$part")" ] && continue
+        size=$(blockdev --getsize64 "$part" 2>/dev/null || echo 0)
+        [ "$size" -ge "$MIN_SIZE" ] 2>/dev/null || continue
+        echo "$part"
+    done
+}
+
+part_path() {
+    local disk="$1" num="$2"
+    if printf '%s' "$disk" | grep -q '[0-9]$'; then
+        [ -b "${disk}p${num}" ] && { echo "${disk}p${num}"; return 0; }
+        [ -b "${disk}${num}" ] && { echo "${disk}${num}"; return 0; }
+    else
+        [ -b "${disk}${num}" ] && { echo "${disk}${num}"; return 0; }
+        [ -b "${disk}p${num}" ] && { echo "${disk}p${num}"; return 0; }
+    fi
+    return 1
+}
+
+# The only partition that starts at/after the free-space start AND ends at the
+# disk end is the one we just created.
+part_number_at() {
+    local disk="$1" start="$2" end="$3"
+    parted -m -s "$disk" unit MiB print 2>/dev/null \
+        | awk -F: -v s="$start" -v e="$end" \
+            '$1 ~ /^[0-9]+$/ && ($2 + 0) >= s && ($3 + 0) >= e - 1 {n = $1} END {print n}'
+}
+
+# Add the new partition to the running kernel. BLKRRPART (partprobe) fails
+# while the medium is mounted; BLKPG (partx -a) can still add a single new
+# partition safely.
+add_partition_to_kernel() {
+    local disk="$1" num="$2" i path
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        path=$(part_path "$disk" "$num" || true)
+        [ -n "$path" ] && { echo "$path"; return 0; }
+        partx -a -n "${num}:${num}" "$disk" >/dev/null 2>&1 || true
+        udevadm settle --timeout=5 >/dev/null 2>&1 || true
+        sleep 0.5
+    done
+    return 1
+}
+
+safe_to_format() {
+    local part="$1" type
+    [ -b "$part" ] || die "$part is not a block device"
+    is_live_medium "$part" && die "refusing to format $part: it holds the running live system"
+    is_mounted "$part" && die "refusing to format $part: it is mounted"
+    type=$(fs_type "$part")
+    case "$type" in
+        ""|ext2|ext3|ext4) ;;
+        *) die "refusing to format $part: it already contains $type" ;;
+    esac
+}
+
+write_conf() {
+    local part="$1" mp
+    mp=$(mktemp -d /run/foamyos-persist.XXXXXX)
+    if ! mount -o rw "$part" "$mp"; then
+        rmdir "$mp" 2>/dev/null || true
+        die "could not mount $part"
+    fi
+    printf '%s\n' "$CONF_LINE" > "$mp/persistence.conf"
+    chmod 0644 "$mp/persistence.conf"
+    sync
+    umount "$mp"
+    rmdir "$mp"
+}
+
+refresh_partition() {
+    local part="$1" mp
+    mp=$(findmnt -rn -S "$part" -o TARGET 2>/dev/null | head -n 1)
+    if [ -n "$mp" ]; then
+        printf '%s\n' "$CONF_LINE" > "$mp/persistence.conf"
+        chmod 0644 "$mp/persistence.conf"
+        sync
+        echo "Refreshed persistence.conf on $part (mounted at $mp)"
+    else
+        write_conf "$part"
+        echo "Refreshed persistence.conf on $part"
+    fi
+}
+
+finish_partition() {
+    local part="$1"
+    safe_to_format "$part"
+    echo "Formatting $part as ext4 (label: $PERSIST_LABEL)..."
+    mkfs.ext4 -F -m 0 -L "$PERSIST_LABEL" "$part"
+    udevadm trigger --subsystem-match=block >/dev/null 2>&1 || true
+    udevadm settle --timeout=10 >/dev/null 2>&1 || true
+    blkid -g >/dev/null 2>&1 || true
+    write_conf "$part"
+    echo
+    echo "Persistence partition ready: $part"
+    echo "  label: $PERSIST_LABEL"
+    echo "  persistence.conf: $CONF_LINE"
+    echo
+    echo "Persistence is enabled automatically on the next boot."
+}
+
+status() {
+    local cmdline opts upper requested label part parts
+    cmdline=" $(cat /proc/cmdline 2>/dev/null || true) "
+    case "$cmdline" in
+        *" persistence"*) requested="yes" ;;
+        *) requested="no" ;;
+    esac
+
+    opts=$(findmnt -rn -T / -o OPTIONS 2>/dev/null || true)
+    upper=$(printf '%s\n' "$opts" | tr ',' '\n' | sed -n 's/^upperdir=//p' | head -n 1)
+
+    echo "FoamyOS persistence status"
+    echo "=========================="
+    echo "persistence requested on kernel command line: $requested"
+    if printf '%s' "$upper" | grep -q '^/run/live/persistence/'; then
+        echo "this boot: ACTIVE (upper layer: ${upper%/rw})"
+    else
+        echo "this boot: not active (changes are kept in RAM only)"
+    fi
+    echo
+    echo "Persistence media found:"
+    parts=""
+    for label in $PERSIST_LABELS; do
+        parts="$parts $(blkid -t LABEL="$label" -o device 2>/dev/null | tr '\n' ' ' || true)"
+    done
+    parts=$(printf '%s\n' $parts | sed '/^$/d' | sort -u | tr '\n' ' ')
+    if [ -z "$parts" ]; then
+        echo "  (none)"
+    else
+        for part in $parts; do
+            echo "  $part  label=$(fs_label "$part")  fs=$(fs_type "$part")"
+        done
+    fi
+    echo
+    echo "Create or repair: sudo setup-persistence [DISK|PARTITION]"
+}
+
+if [ "$MODE" = "status" ]; then
+    status
+    exit 0
+fi
+
+[ "$(id -u)" -eq 0 ] || die "run as root (try: sudo setup-persistence $ORIG_ARGS)"
+
+if [ -z "$DEV" ]; then
+    DEV=$(live_disk || true)
+    [ -n "$DEV" ] || die "no USB disk found; pass the target explicitly, e.g. sudo setup-persistence /dev/sdb"
+    echo "Live medium disk: $DEV"
+fi
+
+[ -b "$DEV" ] || die "$DEV is not a block device"
+
+dev_type=$(lsblk -dn -o TYPE "$DEV" 2>/dev/null || true)
+
+# --- Existing persistence partition passed directly ------------------------
+if [ "$dev_type" = "part" ]; then
+    label=$(fs_label "$DEV")
+    for want in $PERSIST_LABELS; do
+        if [ "$label" = "$want" ]; then
+            refresh_partition "$DEV"
+            exit 0
+        fi
+    done
+    if [ -z "$(fs_type "$DEV")" ] && [ "$MODE" = "repair" ]; then
+        finish_partition "$DEV"
+        exit 0
+    fi
+    die "$DEV is a partition but is not labelled FOAMY-PERSIST (label='${label:-none}'). Pass the whole disk (e.g. /dev/sdb) to create a persistence partition."
+fi
+
+[ "$dev_type" = "disk" ] || die "unsupported device type '${dev_type:-unknown}' for $DEV"
+
+# A bare ISO written to the whole disk has no partition table to extend.
+if [ "$(fs_type "$DEV")" = "iso9660" ] \
+    && [ -z "$(lsblk -ln -o PATH,TYPE "$DEV" 2>/dev/null | awk '$2 == "part" {print $1; exit}')" ]; then
+    die "the ISO appears to be written directly to $DEV with no partition table; re-write it with dd (the hybrid ISO creates a partition table) or use another USB stick"
+fi
+
+existing=$(labeled_partition "$DEV" || true)
+if [ -n "$existing" ]; then
+    echo "Existing persistence partition: $existing"
+    refresh_partition "$existing"
+    exit 0
+fi
+
+# --- Recover an unformatted partition left by an interrupted run -----------
+pending=$(pending_partitions "$DEV" || true)
+if [ -n "$pending" ]; then
+    count=$(printf '%s\n' "$pending" | wc -l)
+    if [ "$count" -eq 1 ]; then
+        echo "Found an unformatted partition large enough for persistence: $pending"
+        if confirm "Format $pending as $PERSIST_LABEL?"; then
+            finish_partition "$pending"
+            exit 0
+        fi
+        echo "Cancelled."
+        exit 0
+    fi
+    echo "Several unformatted partitions were found on $DEV:" >&2
+    printf '  %s\n' $pending >&2
+    die "pass the one to format explicitly, e.g. sudo setup-persistence $(printf '%s\n' "$pending" | head -n 1) --repair"
+fi
+
+# --- Create a new partition in the free space at the end -------------------
+echo "Target disk: $DEV"
+lsblk -o NAME,SIZE,TYPE,FSTYPE,LABEL,MOUNTPOINT "$DEV" 2>/dev/null || true
+
+free_line=$(parted -s "$DEV" unit MiB print free 2>/dev/null | awk '/Free Space/ {line=$0} END {print line}')
+START=$(printf '%s\n' "$free_line" | awk '{gsub("MiB", "", $1); print $1}')
+END=$(printf '%s\n' "$free_line" | awk '{gsub("MiB", "", $2); print $2}')
+[ -n "$START" ] && [ -n "$END" ] || die "no free space found on $DEV; use a larger USB stick or shrink an existing partition first"
+
+if ! awk -v s="$START" -v e="$END" 'BEGIN {exit !(e - s >= 256)}' 2>/dev/null; then
+    die "the free space at the end of $DEV is too small (need at least 256 MiB)"
+fi
+
+echo
+echo "A new ext4 partition labelled $PERSIST_LABEL will be created at the end"
+echo "of $DEV (starting at ${START} MiB). Existing partitions are not resized"
+echo "or erased."
+if ! confirm "Continue?"; then
+    echo "Cancelled."
+    exit 0
+fi
+
+echo "Creating partition at ${START} MiB..."
+parted -s -a optimal "$DEV" mkpart primary ext4 "${START}MiB" 100% \
+    || die "parted could not create the partition on $DEV"
+
+NUM=$(part_number_at "$DEV" "$START" "$END")
+[ -n "$NUM" ] || die "could not determine the new partition number on $DEV; nothing was formatted"
+
+PART=$(add_partition_to_kernel "$DEV" "$NUM" || true)
+if [ -z "$PART" ]; then
+    cat <<EOF
+The partition table on $DEV was updated, but the running kernel could not
+expose the new partition while the live medium is mounted.
+
+Reboot the live system, then run:
+
+    sudo setup-persistence $DEV --repair
+
+to finish formatting it. After that, persistence is enabled on every boot.
+EOF
+    exit 3
+fi
+
+finish_partition "$PART"
+SETUP_EOF
+chmod 0755 /usr/local/bin/setup-persistence
+
+cat > /usr/local/bin/foamyos-persistence-status << 'EOF'
+#!/bin/sh
+exec /usr/local/bin/setup-persistence --status
+EOF
+chmod 0755 /usr/local/bin/foamyos-persistence-status
+
+# Log persistence state on every boot so problems are visible in the journal.
+cat > /etc/systemd/system/foamyos-persistence-status.service << 'EOF'
+[Unit]
+Description=FoamyOS: record live persistence status
+After=local-fs.target
+Before=gdm3.service display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/setup-persistence --status
+StandardOutput=journal
+StandardError=journal
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+systemctl enable foamyos-persistence-status.service >/dev/null 2>&1 || true
+
+exit 0
